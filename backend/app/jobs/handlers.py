@@ -1,0 +1,608 @@
+"""Background job execution handlers for WhatsApp messages and delivery statuses."""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.logging import logger
+from app.models.base import utc_now
+from app.models.conversation import ConversationMode
+from app.models.lead import LeadSource, LeadStatus, LeadStatusHistory
+from app.models.message import DeliveryStatus, Message, MessageDirection, MessageType, SenderType
+from app.models.webhook_event import WebhookProcessingStatus
+from app.repositories.ai_run_repository import AIRunRepository
+from app.repositories.campaign_repository import CampaignRepository
+from app.repositories.conversation_repository import ConversationRepository
+from app.repositories.knowledge_repository import KnowledgeRepository
+from app.repositories.lead_repository import LeadRepository
+from app.repositories.message_repository import MessageRepository
+from app.repositories.organization_repository import OrganizationRepository
+from app.repositories.outbound_repository import OutboundRepository
+from app.repositories.tag_repository import TagRepository
+from app.repositories.webhook_repository import WebhookRepository
+from app.services.ai.client import GeminiAIClient
+from app.services.ai.context import ConversationContextService
+from app.services.qualification.qualification_service import QualificationOrchestrator
+from app.services.twilio.messaging import TwilioWhatsAppProvider
+from app.services.whatsapp.client import WhatsAppClient
+from app.services.whatsapp.policy import MessagingPolicyService
+from app.services.whatsapp.provider import WhatsAppProvider, get_whatsapp_provider
+from app.services.whatsapp.webhook_parser import WhatsAppWebhookParser
+
+
+async def handle_whatsapp_message_job(
+    session: AsyncSession,
+    payload: dict[str, Any],
+    ai_client: GeminiAIClient | None = None,
+    whatsapp_client: WhatsAppClient | None = None,
+) -> None:
+    """End-to-end pipeline processing incoming WhatsApp messages."""
+    raw_payload = payload.get("payload", {})
+    event_id = payload.get("event_id")
+
+    parsed = WhatsAppWebhookParser.parse_payload(raw_payload)
+    messages = parsed["messages"]
+    if not messages:
+        logger.info("No actionable messages found in payload %s", event_id)
+        return
+
+    lead_repo = LeadRepository(session)
+    conv_repo = ConversationRepository(session)
+    msg_repo = MessageRepository(session)
+    camp_repo = CampaignRepository(session)
+    know_repo = KnowledgeRepository(session)
+    tag_repo = TagRepository(session)
+    ai_run_repo = AIRunRepository(session)
+    context_service = ConversationContextService(session)
+    qual_orchestrator = QualificationOrchestrator(session)
+
+    ai = ai_client or GeminiAIClient()
+
+    # Resolve organization from Meta phone_number_id in webhook metadata
+    org_repo = OrganizationRepository(session)
+    phone_number_id: str | None = None
+    for entry in raw_payload.get("entry", []):
+        for change in entry.get("changes", []):
+            pn_id = change.get("value", {}).get("metadata", {}).get("phone_number_id")
+            if pn_id:
+                phone_number_id = str(pn_id)
+                break
+        if phone_number_id:
+            break
+
+    channel = (
+        await org_repo.get_channel_by_phone_number_id(phone_number_id)
+        if phone_number_id
+        else None
+    )
+    resolved_org_id = (
+        channel.organization_id
+        if channel
+        else uuid.UUID("00000000-0000-0000-0000-000000000001")
+    )
+
+    if whatsapp_client is not None:
+        wa = whatsapp_client
+    elif channel and channel.phone_number_id and channel.access_token:
+        wa = WhatsAppClient(access_token=channel.access_token, phone_number_id=channel.phone_number_id)
+    else:
+        wa = await WhatsAppClient.for_organization(resolved_org_id, session)
+
+    for msg in messages:
+        # 1. Lead lookup or creation
+        source = LeadSource.META_AD if msg.referral else LeadSource.ORGANIC_WHATSAPP
+        lead, is_new_lead = await lead_repo.create_or_get_lead(
+            phone=msg.from_phone,
+            name=msg.sender_name,
+            source=source,
+        )
+        if is_new_lead or lead.organization_id is None or channel is not None:
+            lead.organization_id = resolved_org_id
+
+        # 2. Conversation lookup or creation
+        conv, _ = await conv_repo.get_or_create_by_lead_id(lead.id)
+        if conv.organization_id is None or channel is not None:
+            conv.organization_id = resolved_org_id
+
+        # 3. Attribution capture if referral present
+        if msg.referral:
+            await camp_repo.create_attribution(
+                lead_id=lead.id,
+                conversation_id=conv.id,
+                referral_data=msg.referral,
+            )
+
+        # 4. Calculate Customer Service Window
+        is_ctwa = bool(msg.referral)
+        window_expiry = MessagingPolicyService.calculate_window_expiry(
+            message_time=msg.timestamp,
+            is_click_to_whatsapp=is_ctwa,
+        )
+        conv.customer_service_window_expires_at = window_expiry
+        conv.last_customer_message_at = msg.timestamp
+        conv.last_message_at = msg.timestamp
+        lead.last_customer_message_at = msg.timestamp
+        lead.last_contact_at = msg.timestamp
+
+        # 5. Persist Incoming Message (Check duplicate wamid)
+        existing_msg = await msg_repo.get_by_whatsapp_id(msg.message_id)
+        if existing_msg:
+            logger.info("Message %s already persisted. Skipping duplicate.", msg.message_id)
+            continue
+
+        sender_type = SenderType.BUSINESS_APP if msg.is_echo else SenderType.CUSTOMER
+        await msg_repo.create_message(
+            conversation_id=conv.id,
+            direction=MessageDirection.INBOUND,
+            sender_type=sender_type,
+            message_type=msg.message_type,
+            content=msg.content,
+            whatsapp_message_id=msg.message_id,
+            media_metadata=msg.media_metadata,
+            delivery_status=DeliveryStatus.DELIVERED,
+            reply_to_message_id=msg.reply_to_message_id,
+            received_at=msg.timestamp,
+            organization_id=resolved_org_id,
+        )
+
+        # 6. Coexistence check: If message is an echo from the WhatsApp Business App
+        if msg.is_echo:
+            logger.info("Echo message detected from mobile Business App. Shifting to HUMAN_ACTIVE.")
+            conv.mode = ConversationMode.HUMAN_ACTIVE
+            await lead_repo.update_status(
+                lead=lead,
+                new_status=LeadStatus.HUMAN_HANDOFF,
+                changed_by="BUSINESS_APP",
+                reason="Detected agent reply from mobile WhatsApp Business App",
+            )
+            await session.commit()
+            continue
+
+        # 7. Check Conversation Mode: Stop if HUMAN_ACTIVE or AI_PAUSED
+        if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+            logger.info(
+                "Conversation %s is in %s mode. Suppressing automated AI reply.",
+                conv.id,
+                conv.mode.value,
+            )
+            await session.commit()
+            continue
+
+        # Check global AI enabled setting
+        if not settings.AI_ENABLED:
+            logger.info("AI is globally disabled in configuration. Suppressing reply.")
+            await session.commit()
+            continue
+
+        # 7b. Post-handoff grace window: allow up to 4 AI replies after HUMAN_HANDOFF,
+        # then send the handoff message and switch conversation to HUMAN_ACTIVE.
+        if lead.current_status == LeadStatus.HUMAN_HANDOFF:
+            handoff_at = (
+                await session.execute(
+                    select(LeadStatusHistory.created_at)
+                    .where(
+                        LeadStatusHistory.lead_id == lead.id,
+                        LeadStatusHistory.new_status == LeadStatus.HUMAN_HANDOFF.value,
+                    )
+                    .order_by(desc(LeadStatusHistory.created_at))
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+
+            if handoff_at is not None:
+                post_handoff_ai_count = (
+                    await session.execute(
+                        select(func.count(Message.id)).where(
+                            Message.conversation_id == conv.id,
+                            Message.direction == MessageDirection.OUTBOUND,
+                            Message.sender_type == SenderType.AI,
+                            Message.created_at > handoff_at,
+                        )
+                    )
+                ).scalar() or 0
+
+                if post_handoff_ai_count >= 4:
+                    conv.mode = ConversationMode.HUMAN_ACTIVE
+                    handoff_reply = "Our team member has all your details and will connect with you shortly."
+                    try:
+                        from app.services.playbook.service import PlaybookService
+
+                        pb_v = await PlaybookService(session).get_active_playbook_version(resolved_org_id)
+                        if pb_v and isinstance(pb_v.handoff_config, dict) and pb_v.handoff_config.get("handoff_message"):
+                            handoff_reply = str(pb_v.handoff_config["handoff_message"])
+                    except Exception:
+                        pass
+
+                    outbound_res = await wa.send_text_message(
+                        to_phone=lead.whatsapp_phone,
+                        body=handoff_reply,
+                        reply_to_message_id=msg.message_id,
+                    )
+                    outbound_wamid = (outbound_res.get("messages") or [{}])[0].get("id")
+                    conv.last_message_at = utc_now()
+                    await msg_repo.create_message(
+                        conversation_id=conv.id,
+                        direction=MessageDirection.OUTBOUND,
+                        sender_type=SenderType.SYSTEM,
+                        message_type=MessageType.TEXT,
+                        content=handoff_reply,
+                        whatsapp_message_id=outbound_wamid,
+                        delivery_status=DeliveryStatus.SENT,
+                        sent_at=utc_now(),
+                    )
+                    await session.commit()
+                    logger.info(
+                        "Post-handoff 4-reply limit reached for conversation %s; sent final handoff notice and switched to HUMAN_ACTIVE.",
+                        conv.id,
+                    )
+                    continue
+
+        # 8. AI Conversation Engine Execution
+        active_tags = await tag_repo.list_active_tags()
+        allowed_tag_names = [t.name for t in active_tags]
+
+        analysis = None
+        metrics = None
+
+        if getattr(settings, "AI_CONTEXT_ENGINE", "v1") == "v2":
+            try:
+                from app.services.ai.context_builder import RuntimeContextBuilder
+                from app.services.playbook.service import PlaybookService
+
+                pb_service = PlaybookService(session)
+                target_org_id = resolved_org_id
+                playbook_version = await pb_service.get_active_playbook_version(target_org_id)
+
+                if playbook_version:
+                    context_builder = RuntimeContextBuilder(session)
+                    runtime_context = await context_builder.build_runtime_context(
+                        lead=lead,
+                        conversation_id=conv.id,
+                        latest_message=msg.content or "",
+                    )
+                    analysis, metrics = await ai.generate_with_playbook(
+                        runtime_context=runtime_context,
+                        playbook_version=playbook_version,
+                        allowed_tags=allowed_tag_names,
+                    )
+                    logger.info("Executed v2 Business Playbook Context Engine (version %s)", playbook_version.version_number)
+            except Exception as exc:
+                logger.error("v2 Context Engine failed: %s. Falling back to v1.", exc)
+                analysis = None
+
+        if not analysis:
+            context = await context_service.build_context(lead, conv.id)
+            knowledge_entries = await know_repo.get_active_entries()
+            analysis, metrics = await ai.generate_reply_and_analysis(
+                context=context,
+                latest_message=msg.content or "",
+                knowledge_entries=knowledge_entries,
+                allowed_tags=allowed_tag_names,
+            )
+
+        # 9. CRITICAL RACE CONDITION GUARD:
+        # Re-check conversation mode in fresh state right before sending outbound message
+        await session.refresh(conv)
+        if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+            logger.warning(
+                "Race condition avoided: Conversation %s mode shifted to %s during AI run. Discarding reply.",
+                conv.id,
+                conv.mode.value,
+            )
+            await session.commit()
+            continue
+
+        # Keep conv.mode = AI_ACTIVE for the 4-question post-handoff grace window
+        # (LeadStatusMachine still marks lead.current_status = HUMAN_HANDOFF;
+        # human replies or >4 follow-ups switch conv.mode to HUMAN_ACTIVE).
+
+        # 9b. AI-Assisted Google Meet Auto-Scheduling (when org has Google Calendar connected)
+        if getattr(analysis, "meeting_requested", False) and getattr(analysis, "meeting_datetime_iso", None):
+            try:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                from app.services.integrations.google_meet import GoogleMeetService, SlotConflictError
+
+                conn = await GoogleMeetService.get_connection(resolved_org_id, session)
+                if conn:
+                    parsed_dt = datetime.fromisoformat(analysis.meeting_datetime_iso)
+                    try:
+                        meeting = await GoogleMeetService.schedule_meet_for_lead(
+                            organization_id=resolved_org_id,
+                            lead_id=lead.id,
+                            title=analysis.meeting_topic or f"Discovery Call - {lead.name or lead.whatsapp_phone}",
+                            start_time=parsed_dt,
+                            duration_minutes=30,
+                            timezone=settings.DEFAULT_TIMEZONE,
+                            session=session,
+                            description=analysis.conversation_summary,
+                            attendee_email=analysis.attendee_email,
+                            booked_by="AI",
+                        )
+                        if meeting.meet_link:
+                            local_dt = meeting.start_time.astimezone(ZoneInfo(meeting.timezone))
+                            when_str = local_dt.strftime("%d %b %Y at %I:%M %p")
+                            analysis.reply = (
+                                f"{analysis.reply.rstrip()}\n\n"
+                                f"Meeting Confirmed: {when_str} ({meeting.timezone})\n"
+                                f"Google Meet: {meeting.meet_link}"
+                            )
+                    except SlotConflictError as conflict_exc:
+                        tz = ZoneInfo(settings.DEFAULT_TIMEZONE)
+                        req_str = parsed_dt.astimezone(tz).strftime("%d %b at %I:%M %p")
+                        if conflict_exc.suggested_slots:
+                            opts = " or ".join(
+                                s.astimezone(tz).strftime("%d %b at %I:%M %p")
+                                for s in conflict_exc.suggested_slots
+                            )
+                            analysis.reply = (
+                                f"Our {req_str} slot is already booked with another client. "
+                                f"Would {opts} ({settings.DEFAULT_TIMEZONE}) work for you instead?"
+                            )
+                        else:
+                            analysis.reply = (
+                                f"Our {req_str} slot is already booked. "
+                                f"Could you share another preferred day and time?"
+                            )
+            except Exception as meet_exc:
+                logger.warning("AI auto-schedule Google Meet skipped for lead %s: %s", lead.id, meet_exc)
+
+        # 10. Dispatch Outbound Message via WhatsApp Cloud API immediately for minimum user-perceived latency
+        outbound_res = await wa.send_text_message(
+            to_phone=lead.whatsapp_phone,
+            body=analysis.reply,
+            reply_to_message_id=msg.message_id,
+        )
+
+        outbound_wamid = None
+        if outbound_res.get("messages"):
+            outbound_wamid = outbound_res["messages"][0].get("id")
+
+        # 11. Qualification, Scoring, Tagging & AI Telemetry (after reply is already on its way)
+        await qual_orchestrator.process_ai_analysis(lead, analysis)
+
+        await ai_run_repo.record_run(
+            conversation_id=conv.id,
+            model=metrics["model"],
+            input_token_count=metrics["input_tokens"],
+            output_token_count=metrics["output_tokens"],
+            latency=metrics["latency"],
+            status=metrics["status"],
+            error=metrics.get("error"),
+        )
+
+        # 13. Persist Outbound Message
+        conv.last_message_at = utc_now()
+        await msg_repo.create_message(
+            conversation_id=conv.id,
+            direction=MessageDirection.OUTBOUND,
+            sender_type=SenderType.AI,
+            message_type=MessageType.TEXT,
+            content=analysis.reply,
+            whatsapp_message_id=outbound_wamid,
+            delivery_status=DeliveryStatus.SENT,
+            reply_to_message_id=msg.message_id,
+            sent_at=utc_now(),
+            organization_id=resolved_org_id,
+        )
+
+        # 14. Mark incoming message as read
+        await wa.mark_message_as_read(msg.message_id)
+
+    # Mark webhook event completed
+    if event_id:
+        webhook_repo = WebhookRepository(session)
+        await webhook_repo.mark_processed(event_id, WebhookProcessingStatus.COMPLETED)
+
+    await session.commit()
+    logger.info("Successfully processed WhatsApp message job for event %s", event_id)
+
+
+async def handle_whatsapp_status_job(
+    session: AsyncSession,
+    payload: dict[str, Any],
+) -> None:
+    """Process incoming WhatsApp message delivery receipts (sent, delivered, read, failed)."""
+    raw_payload = payload.get("payload", {})
+    event_id = payload.get("event_id")
+
+    parsed = WhatsAppWebhookParser.parse_payload(raw_payload)
+    statuses = parsed["statuses"]
+    if not statuses:
+        return
+
+    msg_repo = MessageRepository(session)
+    for st in statuses:
+        await msg_repo.update_delivery_status(
+            whatsapp_message_id=st.status_id,
+            status=st.status,
+        )
+        logger.info("Updated delivery status for %s to %s", st.status_id, st.status.value)
+
+    if event_id:
+        webhook_repo = WebhookRepository(session)
+        await webhook_repo.mark_processed(event_id, WebhookProcessingStatus.COMPLETED)
+
+    await session.commit()
+
+
+async def handle_twilio_message_job(
+    session: AsyncSession,
+    payload: dict[str, Any],
+    ai_client: GeminiAIClient | None = None,
+    whatsapp_provider: WhatsAppProvider | None = None,
+) -> None:
+    """Process an inbound Twilio WhatsApp message through Gemini AI and dispatch outbound reply."""
+    import uuid
+
+    conv_id_str = payload.get("conversation_id")
+    msg_id_str = payload.get("message_id")
+    lead_id_str = payload.get("lead_id")
+
+    if not conv_id_str or not lead_id_str:
+        logger.error("Invalid job payload: missing conversation_id or lead_id")
+        return
+
+    conv_id = uuid.UUID(conv_id_str)
+    lead_id = uuid.UUID(lead_id_str)
+
+    lead_repo = LeadRepository(session)
+    conv_repo = ConversationRepository(session)
+    msg_repo = MessageRepository(session)
+    know_repo = KnowledgeRepository(session)
+    tag_repo = TagRepository(session)
+    ai_run_repo = AIRunRepository(session)
+    outbound_repo = OutboundRepository(session)
+    context_service = ConversationContextService(session)
+    qual_orchestrator = QualificationOrchestrator(session)
+
+    lead = await lead_repo.get_by_id(lead_id)
+    conv = await conv_repo.get_by_id(conv_id)
+    if not lead or not conv:
+        logger.warning("Lead %s or Conversation %s not found. Skipping.", lead_id, conv_id)
+        return
+
+    # 1. Mode check: If human agent is active or AI paused, suppress automated reply
+    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+        logger.info("Conversation %s is in %s mode. Suppressing AI reply.", conv.id, conv.mode.value)
+        return
+
+    # 2. Global AI toggle
+    if not settings.AI_ENABLED:
+        logger.info("AI is globally disabled. Suppressing reply.")
+        return
+
+    # 3. Customer Service Window check
+    now = utc_now()
+    if conv.customer_service_window_expires_at and conv.customer_service_window_expires_at < now:
+        logger.warning(
+            "Customer service window expired at %s for conversation %s. Free-form reply suppressed.",
+            conv.customer_service_window_expires_at,
+            conv.id,
+        )
+        return
+
+    # 4. Fetch inbound message content & check if already replied
+    inbound_content = ""
+    if msg_id_str:
+        inbound_msg = await msg_repo.get_by_id(uuid.UUID(msg_id_str))
+        if inbound_msg:
+            if inbound_msg.content:
+                inbound_content = inbound_msg.content
+            from sqlalchemy import select
+
+            from app.models.message import Message
+            existing_outbound = await session.execute(
+                select(Message).where(
+                    Message.conversation_id == conv.id,
+                    Message.direction == MessageDirection.OUTBOUND,
+                    Message.created_at >= inbound_msg.created_at,
+                )
+            )
+            if existing_outbound.scalars().first():
+                logger.info(
+                    "Conversation %s was already replied to (e.g. via TwiML). Skipping duplicate dispatch.",
+                    conv.id,
+                )
+                return
+
+    ai = ai_client or GeminiAIClient()
+    provider = whatsapp_provider or get_whatsapp_provider()
+
+    # 5. Build context & fetch knowledge/tags
+    context = await context_service.build_context(lead, conv.id)
+    knowledge_entries = await know_repo.get_active_entries()
+    active_tags = await tag_repo.list_active_tags()
+    allowed_tag_names = [t.name for t in active_tags]
+
+    # 6. Execute Gemini AI Conversation Engine
+    analysis, metrics = await ai.generate_reply_and_analysis(
+        context=context,
+        latest_message=inbound_content,
+        knowledge_entries=knowledge_entries,
+        allowed_tags=allowed_tag_names,
+    )
+
+    # 7. Qualification, Scoring, and Tagging
+    await qual_orchestrator.process_ai_analysis(lead, analysis)
+
+    # 8. Record AI execution run
+    await ai_run_repo.record_run(
+        conversation_id=conv.id,
+        model=metrics["model"],
+        input_token_count=metrics["input_tokens"],
+        output_token_count=metrics["output_tokens"],
+        latency=metrics["latency"],
+        status=metrics["status"],
+        error=metrics.get("error"),
+    )
+
+    # 9. Race Condition Guard: Re-check conversation mode immediately before dispatch
+    await session.refresh(conv)
+    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+        logger.warning(
+            "Race condition avoided: Conversation %s mode shifted to %s during AI execution. Discarding reply.",
+            conv.id,
+            conv.mode.value,
+        )
+        await session.commit()
+        return
+
+    # If human handoff requested by customer
+    if analysis.human_handoff_requested or analysis.callback_requested:
+        conv.mode = ConversationMode.HUMAN_ACTIVE
+        await lead_repo.update_status(
+            lead=lead,
+            new_status=LeadStatus.HUMAN_HANDOFF,
+            changed_by="AI_SYSTEM",
+            reason="Customer requested callback or human agent assistance",
+        )
+
+    # 10. Dispatch Outbound Message via Provider
+    try:
+        outbound_sid = await provider.send_text(
+            to=lead.whatsapp_phone,
+            body=analysis.reply,
+        )
+        if outbound_sid == "SM_sandbox_suppressed":
+            outbound_sid = await provider.send_template(
+                to=lead.whatsapp_phone,
+                template_id="HXfe5ab5f00277942d4d4200328b4d403c",
+                variables={},
+            )
+    except Exception:
+        outbound_sid = await provider.send_template(
+            to=lead.whatsapp_phone,
+            template_id="HXfe5ab5f00277942d4d4200328b4d403c",
+            variables={},
+        )
+
+    # 11. Persist Outbound Message and Tracking
+    conv.last_message_at = utc_now()
+    await msg_repo.create_message(
+        conversation_id=conv.id,
+        direction=MessageDirection.OUTBOUND,
+        sender_type=SenderType.AI,
+        message_type=MessageType.TEXT,
+        content=analysis.reply,
+        twilio_message_sid=outbound_sid,
+        whatsapp_message_id=outbound_sid,
+        delivery_status=DeliveryStatus.SENT,
+        sent_at=utc_now(),
+    )
+
+    await outbound_repo.create_outbound(
+        conversation_id=conv.id,
+        recipient=lead.whatsapp_phone,
+        content=analysis.reply,
+        twilio_message_sid=outbound_sid,
+        sender_type=SenderType.AI,
+        status="SENT",
+    )
+
+    await session.commit()
+    logger.info("Successfully dispatched Twilio AI reply (SID: %s) for lead id=%s", outbound_sid, lead.id)
+

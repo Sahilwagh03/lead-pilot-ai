@@ -1,0 +1,136 @@
+"""Lead repository handling lead creation, lookups and lifecycle persistence."""
+
+import uuid
+from collections.abc import Sequence
+
+from sqlalchemy import desc, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.lead import (
+    Lead,
+    LeadSource,
+    LeadStatus,
+    LeadStatusHistory,
+    LeadTemperature,
+)
+from app.repositories.base import BaseRepository
+
+
+class LeadRepository(BaseRepository[Lead]):
+    def __init__(self, session: AsyncSession):
+        super().__init__(Lead, session)
+
+    async def get_by_phone(self, phone: str) -> Lead | None:
+        normalized_phone = phone.strip().replace("+", "")
+        query = select(Lead).where(Lead.whatsapp_phone == normalized_phone)
+        result = await self.session.execute(query)
+        return result.scalars().first()
+
+    async def create_or_get_lead(
+        self,
+        phone: str,
+        name: str | None = None,
+        source: LeadSource = LeadSource.ORGANIC_WHATSAPP,
+        contact_id: str | None = None,
+    ) -> tuple[Lead, bool]:
+        """Find existing lead by phone or create a new lead record."""
+        normalized_phone = phone.strip().replace("+", "")
+        lead = await self.get_by_phone(normalized_phone)
+
+        if lead:
+            # Update name if previously empty
+            if not lead.name and name:
+                lead.name = name
+            if not lead.whatsapp_contact_id and contact_id:
+                lead.whatsapp_contact_id = contact_id
+            await self.session.flush()
+            return lead, False
+
+        # Create new lead
+        new_lead = Lead(
+            whatsapp_phone=normalized_phone,
+            whatsapp_contact_id=contact_id,
+            name=name,
+            source=source,
+            current_status=LeadStatus.NEW,
+            temperature=LeadTemperature.UNCLASSIFIED,
+            lead_score=0,
+        )
+        self.session.add(new_lead)
+        await self.session.flush()
+
+        # Record initial status in history
+        history = LeadStatusHistory(
+            lead_id=new_lead.id,
+            previous_status="NONE",
+            new_status=LeadStatus.NEW.value,
+            changed_by="SYSTEM",
+            change_reason="Lead created via incoming WhatsApp message",
+        )
+        self.session.add(history)
+        await self.session.flush()
+
+        return new_lead, True
+
+    async def update_status(
+        self,
+        lead: Lead,
+        new_status: LeadStatus,
+        changed_by: str,
+        reason: str | None = None,
+    ) -> None:
+        """Update lead status and persist audit trail in lead_status_history."""
+        if lead.current_status == new_status:
+            return
+
+        prev_status_val = lead.current_status.value
+        lead.current_status = new_status
+        await self.session.flush()
+
+        history = LeadStatusHistory(
+            lead_id=lead.id,
+            previous_status=prev_status_val,
+            new_status=new_status.value,
+            changed_by=changed_by,
+            change_reason=reason,
+        )
+        self.session.add(history)
+        await self.session.flush()
+
+    async def list_leads_filtered(
+        self,
+        status: str | None = None,
+        temperature: str | None = None,
+        assigned_agent_id: uuid.UUID | None = None,
+        search: str | None = None,
+        organization_id: uuid.UUID | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[Sequence[Lead], int]:
+        """Filter leads with search, status, temperature and pagination."""
+        query = select(Lead)
+
+        if organization_id:
+            query = query.where(Lead.organization_id == organization_id)
+        if status:
+            query = query.where(Lead.current_status == status)
+        if temperature:
+            query = query.where(Lead.temperature == temperature)
+        if assigned_agent_id:
+            query = query.where(Lead.assigned_agent_id == assigned_agent_id)
+        if search:
+            search_term = f"%{search.strip()}%"
+            query = query.where(
+                (Lead.name.ilike(search_term)) | (Lead.whatsapp_phone.ilike(search_term))
+            )
+
+        # Count total matching
+        count_query = select(func.count()).select_from(query.subquery())
+        total = (await self.session.execute(count_query)).scalar() or 0
+
+        # Sort by latest activity
+        query = query.order_by(desc(Lead.last_contact_at)).limit(limit).offset(offset)
+        result = await self.session.execute(query)
+        leads = result.scalars().all()
+
+        return leads, total

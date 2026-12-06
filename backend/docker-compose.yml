@@ -1,0 +1,71 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: leadpilot_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-leadpilot_db}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d leadpilot_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - leadpilot_net
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: leadpilot_api
+    restart: always
+    command: >
+      sh -c "alembic upgrade head &&
+             python scripts/seed_data.py &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/leadpilot_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - leadpilot_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: leadpilot_worker
+    restart: always
+    command: python scripts/run_worker.py
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@postgres:5432/leadpilot_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks:
+      - leadpilot_net
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  leadpilot_net:
+    driver: bridge
