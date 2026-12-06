@@ -1,0 +1,153 @@
+export const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "LeadFlow AI";
+
+export const STORAGE_KEYS = {
+  ACCESS_TOKEN: "leadflow_access_token",
+  REFRESH_TOKEN: "leadflow_refresh_token",
+  ACTIVE_ORG_ID: "leadflow_active_org_id",
+} as const;
+
+export const API_ENDPOINTS = {
+  AUTH: {
+    LOGIN: "/auth/login",
+    REGISTER: "/auth/register",
+    CHANGE_PASSWORD: "/auth/change-password",
+    REFRESH: "/auth/refresh",
+    LOGOUT: "/auth/logout",
+    ME: "/auth/me",
+  },
+  RBAC: {
+    PERMISSIONS: "/rbac/permissions",
+    ROLES: "/rbac/roles",
+    ROLE_DETAIL: (id: string) => `/rbac/roles/${id}`,
+  },
+  ORGANIZATIONS: {
+    LIST: "/organizations",
+    CREATE: "/organizations",
+    DETAIL: (id: string) => `/organizations/${id}`,
+    CHANNELS: (id: string) => `/organizations/${id}/channels`,
+    MEMBERS: (id: string) => `/organizations/${id}/members`,
+    MEMBER_DETAIL: (id: string, userId: string) =>
+      `/organizations/${id}/members/${userId}`,
+  },
+  PLAYBOOK: {
+    GET: "/playbook",
+    DRAFT: "/playbook/draft",
+    VALIDATE: "/playbook/validate",
+    PUBLISH: "/playbook/publish",
+    VERSIONS: "/playbook/versions",
+    ROLLBACK: (versionId: string) => `/playbook/rollback/${versionId}`,
+  },
+  AGENT_SETUP: {
+    EXTRACT: "/agent-setup/extract",
+  },
+  KNOWLEDGE_IMPORT: {
+    TEXT: "/knowledge/import/text",
+    WEBSITE: "/knowledge/import/website",
+    FILE: "/knowledge/import/file",
+    PORTFOLIO: "/knowledge/import/portfolio",
+    SOURCES: "/knowledge/import/sources",
+    MARKDOWN: (sourceId: string) => `/knowledge/import/${sourceId}/markdown`,
+    POPULATE_PLAYBOOK: (sourceId: string) => `/knowledge/import/${sourceId}/populate-playbook`,
+  },
+  AGENTS: {
+    LIST: "/agents",
+    TEST_CHAT: "/agents/test-chat",
+  },
+  DASHBOARD: {
+    OVERVIEW: "/dashboard/overview",
+    LEAD_STATUS: "/dashboard/lead-status",
+    LEAD_TEMPERATURE: "/dashboard/lead-temperature",
+    AI_USAGE: "/dashboard/ai-usage",
+  },
+  LEADS: {
+    LIST: "/leads",
+    DETAIL: (id: string) => `/leads/${id}`,
+    UPDATE: (id: string) => `/leads/${id}`,
+    DELETE: (id: string) => `/leads/${id}`,
+  },
+  CONVERSATIONS: {
+    LIST: "/conversations",
+    DETAIL: (id: string) => `/conversations/${id}`,
+    MESSAGES: (id: string) => `/conversations/${id}/messages`,
+    PAUSE_AI: (id: string) => `/conversations/${id}/pause-ai`,
+    RESUME_AI: (id: string) => `/conversations/${id}/resume-ai`,
+  },
+  INTEGRATIONS: {
+    GOOGLE_STATUS: "/integrations/google/status",
+    GOOGLE_CONNECT_URL: "/integrations/google/connect-url",
+    GOOGLE_DISCONNECT: "/integrations/google/disconnect",
+    META_STATUS: "/integrations/meta/status",
+    META_CONNECT_URL: "/integrations/meta/connect-url",
+    META_DISCOVER_NUMBERS: "/integrations/meta/discover-numbers",
+    META_CONNECT: "/integrations/meta/connect",
+    META_DISCONNECT: "/integrations/meta/disconnect",
+    META_REMOVE_CHANNEL: (phoneNumberId: string) =>
+      `/integrations/meta/channels/${phoneNumberId}`,
+    META_TEST_MESSAGE: "/integrations/meta/test-message",
+    META_TEMPLATES: "/integrations/meta/templates",
+    META_TEMPLATE_DELETE: (name: string) =>
+      `/integrations/meta/templates/${name}`,
+  },
+  MEETINGS: {
+    LIST: "/meetings",
+    SCHEDULE: "/meetings",
+    CANCEL: (id: string) => `/meetings/${id}/cancel`,
+  },
+} as const;
+
+export const QUERY_KEYS = {
+  ME: ["auth", "me"] as const,
+  ORGANIZATIONS: ["organizations"] as const,
+  CHANNELS: (orgId: string) => ["organizations", orgId, "channels"] as const,
+  ORG_MEMBERS: (orgId: string) => ["organizations", orgId, "members"] as const,
+  PERMISSIONS: (orgId?: string | null) =>
+    ["rbac", "permissions", orgId ?? "default"] as const,
+  ROLES: (orgId?: string | null) => ["rbac", "roles", orgId ?? "default"] as const,
+  PLAYBOOK: (orgId?: string | null) => ["playbook", orgId ?? "default"] as const,
+  PLAYBOOK_VERSIONS: (orgId?: string | null) =>
+    ["playbook", "versions", orgId ?? "default"] as const,
+  DASHBOARD_OVERVIEW: ["dashboard", "overview"] as const,
+  DASHBOARD_STATUS: ["dashboard", "lead-status"] as const,
+  DASHBOARD_TEMPERATURE: ["dashboard", "lead-temperature"] as const,
+  DASHBOARD_AI_USAGE: ["dashboard", "ai-usage"] as const,
+  LEADS: (filters?: Record<string, unknown>) => ["leads", filters ?? {}] as const,
+  LEAD_DETAIL: (id: string) => ["leads", id] as const,
+  CONVERSATIONS: (filters?: Record<string, unknown>) =>
+    ["conversations", filters ?? {}] as const,
+  CONVERSATION_MESSAGES: (id: string) => ["conversations", id, "messages"] as const,
+} as const;
+
+export const LEAD_STATUS_OPTIONS = [
+  "NEW",
+  "AI_ENGAGED",
+  "QUALIFYING",
+  "QUALIFIED",
+  "FOLLOW_UP_REQUIRED",
+  "HUMAN_HANDOFF",
+  "CONVERTED",
+  "LOST",
+  "SPAM",
+] as const;
+
+export const LEAD_TEMPERATURE_OPTIONS = [
+  "HOT",
+  "WARM",
+  "COLD",
+  "UNCLASSIFIED",
+] as const;
+
+export const CONVERSATION_MODE_OPTIONS = [
+  "AI_ACTIVE",
+  "HUMAN_ACTIVE",
+  "AI_PAUSED",
+] as const;
+
+export const ORGANIZATION_ROLE_OPTIONS = [
+  "OWNER",
+  "ADMIN",
+  "MANAGER",
+  "AGENT",
+] as const;

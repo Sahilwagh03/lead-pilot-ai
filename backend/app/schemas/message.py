@@ -12,6 +12,8 @@ from app.models.message import DeliveryStatus, MessageDirection, MessageType, Se
 class MessageSendRequest(BaseModel):
     content: str = Field(..., min_length=1, max_length=4096)
     template_name: str | None = None  # Optional template override if outside 24h window
+    template_language: str | None = None
+    template_variables: list[str] | None = None
 
 
 class MessageResponse(BaseModel):

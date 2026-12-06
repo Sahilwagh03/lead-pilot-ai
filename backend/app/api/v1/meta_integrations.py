@@ -35,6 +35,24 @@ class MetaConnectRequest(BaseModel):
     subscribe_webhook: bool = Field(default=True, description="Automatically subscribe app webhook to WABA")
 
 
+class MetaTemplateButtonRequest(BaseModel):
+    type: str = Field(default="QUICK_REPLY", description="QUICK_REPLY, URL, or PHONE_NUMBER")
+    text: str = Field(..., min_length=1, max_length=25)
+    url: str | None = None
+    phone_number: str | None = None
+
+
+class MetaCreateTemplateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=128)
+    category: str = Field(default="UTILITY", description="UTILITY, MARKETING, or AUTHENTICATION")
+    language: str = Field(default="en_US", min_length=2, max_length=16)
+    header_text: str | None = Field(default=None, max_length=60)
+    body_text: str = Field(..., min_length=1, max_length=1024)
+    footer_text: str | None = Field(default=None, max_length=60)
+    body_examples: list[str] | None = Field(default=None)
+    buttons: list[MetaTemplateButtonRequest] | None = Field(default=None)
+
+
 class MetaTestMessageRequest(BaseModel):
     to_phone: str = Field(..., min_length=7, description="Recipient WhatsApp number with country code")
     message: str = Field(
@@ -226,3 +244,60 @@ async def send_meta_test_message(
         session=session,
     )
     return {"status": "sent", "result": result}
+
+
+@meta_integrations_router.get("/templates")
+async def list_meta_templates(
+    organization_id: uuid.UUID | None = Query(None),
+    current_user: User = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Fetch WhatsApp message templates and their Meta approval status for this workspace."""
+    target_org_id = await _resolve_authorized_org_id(organization_id, current_user, session)
+    templates = await MetaWhatsAppService.list_templates(target_org_id, session)
+    return {"templates": templates}
+
+
+@meta_integrations_router.post("/templates", status_code=status.HTTP_201_CREATED)
+async def create_meta_template(
+    payload: MetaCreateTemplateRequest,
+    organization_id: uuid.UUID | None = Query(None),
+    current_user: User = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> dict[str, Any]:
+    """Create and submit a WhatsApp message template to Meta for approval."""
+    target_org_id = await _resolve_authorized_org_id(
+        organization_id,
+        current_user,
+        session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
+    )
+    return await MetaWhatsAppService.create_template(
+        organization_id=target_org_id,
+        name=payload.name,
+        category=payload.category,
+        language=payload.language,
+        body_text=payload.body_text,
+        header_text=payload.header_text,
+        footer_text=payload.footer_text,
+        body_examples=payload.body_examples,
+        buttons=[b.model_dump() for b in payload.buttons] if payload.buttons else None,
+        session=session,
+    )
+
+
+@meta_integrations_router.delete("/templates/{template_name}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_meta_template(
+    template_name: str,
+    organization_id: uuid.UUID | None = Query(None),
+    current_user: User = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    """Delete a WhatsApp message template from Meta."""
+    target_org_id = await _resolve_authorized_org_id(
+        organization_id,
+        current_user,
+        session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
+    )
+    await MetaWhatsAppService.delete_template(target_org_id, template_name, session)

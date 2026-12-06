@@ -105,6 +105,8 @@ class ConversationService:
         sender: User,
         content: str,
         template_name: str | None = None,
+        template_language: str | None = None,
+        template_variables: list[str] | None = None,
     ) -> Message:
         """Dispatch manual reply from human agent, enforcing policies and switching to HUMAN_ACTIVE."""
         conv = await self.conv_repo.get_by_id(conversation_id)
@@ -135,11 +137,19 @@ class ConversationService:
 
         outbound_sid = None
         if template_name:
-            outbound_sid = await provider.send_template(
-                to=lead.whatsapp_phone,
-                template_id=template_name,
-                variables={},
-            )
+            if isinstance(provider, MetaWhatsAppProvider):
+                outbound_sid = await provider.send_template(
+                    to=lead.whatsapp_phone,
+                    template_id=template_name,
+                    variables=template_variables or [],
+                    language_code=template_language or "en_US",
+                )
+            else:
+                outbound_sid = await provider.send_template(
+                    to=lead.whatsapp_phone,
+                    template_id=template_name,
+                    variables={str(i + 1): v for i, v in enumerate(template_variables or [])},
+                )
             msg_type = MessageType.TEMPLATE
         else:
             outbound_sid = await provider.send_text(

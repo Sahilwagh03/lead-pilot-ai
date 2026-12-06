@@ -97,15 +97,23 @@ class MetaWhatsAppProvider:
             return str(messages[0]["id"])
         return f"wamid_meta_{uuid.uuid4().hex}"
 
-    async def send_template(self, to: str, template_id: str, variables: dict[str, Any]) -> str:
+    async def send_template(
+        self,
+        to: str,
+        template_id: str,
+        variables: dict[str, Any] | list[str] | None = None,
+        language_code: str = "en",
+    ) -> str:
         clean_to = to.replace("whatsapp:", "").replace("+", "").strip()
         components = []
-        if variables:
-            parameters = [{"type": "text", "text": str(v)} for v in variables.values()]
+        vals = list(variables) if isinstance(variables, list) else list((variables or {}).values())
+        if vals:
+            parameters = [{"type": "text", "text": str(v)} for v in vals]
             components.append({"type": "body", "parameters": parameters})
         res = await self.client.send_template_message(
             to_phone=clean_to,
             template_name=template_id,
+            language_code=language_code or "en",
             components=components,
         )
         messages = res.get("messages", [])

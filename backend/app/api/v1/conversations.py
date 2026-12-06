@@ -97,6 +97,8 @@ async def send_manual_message(
         sender=current_user,
         content=payload.content,
         template_name=payload.template_name,
+        template_language=payload.template_language,
+        template_variables=payload.template_variables,
     )
     return MessageResponse.model_validate(msg)
 

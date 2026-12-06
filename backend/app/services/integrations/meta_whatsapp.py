@@ -1,5 +1,6 @@
 """Meta WhatsApp Business Account OAuth & Number Configuration Service."""
 
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -499,3 +500,214 @@ class MetaWhatsAppService:
     ) -> dict[str, Any]:
         client = await WhatsAppClient.for_organization(organization_id, session)
         return await client.send_text_message(to_phone=to_phone, body=body)
+
+    @classmethod
+    async def _resolve_waba_and_token(
+        cls,
+        organization_id: uuid.UUID,
+        session: AsyncSession,
+    ) -> tuple[str, str]:
+        """Resolve WABA ID and Meta access token for the organization."""
+        channels = await cls.list_channels(organization_id, session)
+        active = next((c for c in channels if c.status == "ACTIVE" and c.waba_id), None)
+        fallback_ch = active or next((c for c in channels if c.waba_id), None)
+
+        waba_id = fallback_ch.waba_id if fallback_ch else None
+        token = fallback_ch.access_token if fallback_ch else None
+
+        if not token and settings.WHATSAPP_ACCESS_TOKEN != "mock_whatsapp_access_token":
+            token = settings.WHATSAPP_ACCESS_TOKEN
+        if not waba_id and settings.WHATSAPP_BUSINESS_ACCOUNT_ID != "mock_waba_id":
+            waba_id = settings.WHATSAPP_BUSINESS_ACCOUNT_ID
+
+        if not token or not waba_id:
+            raise BadRequestException(
+                "Meta WhatsApp Business Account (WABA ID & Access Token) is not connected for this workspace."
+            )
+        return waba_id.strip(), token.strip()
+
+    @staticmethod
+    def _normalize_template(raw: dict[str, Any]) -> dict[str, Any]:
+        components = raw.get("components") or []
+        header_text: str | None = None
+        body_text = ""
+        footer_text: str | None = None
+        buttons: list[dict[str, Any]] = []
+
+        for comp in components:
+            ctype = str(comp.get("type", "")).upper()
+            if ctype == "HEADER" and comp.get("text"):
+                header_text = str(comp["text"])
+            elif ctype == "BODY" and comp.get("text"):
+                body_text = str(comp["text"])
+            elif ctype == "FOOTER" and comp.get("text"):
+                footer_text = str(comp["text"])
+            elif ctype == "BUTTONS":
+                buttons = list(comp.get("buttons") or [])
+
+        var_indices = sorted(
+            {int(m) for m in re.findall(r"\{\{(\d+)\}\}", body_text)}
+        )
+
+        return {
+            "id": str(raw.get("id", "")),
+            "name": str(raw.get("name", "")),
+            "status": str(raw.get("status", "UNKNOWN")),
+            "category": str(raw.get("category", "UTILITY")),
+            "language": str(raw.get("language", "en")),
+            "rejected_reason": raw.get("rejected_reason"),
+            "header_text": header_text,
+            "body_text": body_text,
+            "footer_text": footer_text,
+            "buttons": buttons,
+            "variable_count": len(var_indices),
+            "components": components,
+        }
+
+    @classmethod
+    async def list_templates(
+        cls,
+        organization_id: uuid.UUID,
+        session: AsyncSession,
+    ) -> list[dict[str, Any]]:
+        waba_id, token = await cls._resolve_waba_and_token(organization_id, session)
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.get(
+                f"{settings.meta_base_url}/{waba_id}/message_templates",
+                headers={"Authorization": f"Bearer {token}"},
+                params={
+                    "fields": "id,name,status,category,language,components,rejected_reason",
+                    "limit": "100",
+                },
+            )
+            if res.status_code != 200:
+                try:
+                    err = (res.json().get("error") or {}).get("message", res.text[:200])
+                except Exception:
+                    err = res.text[:200]
+                raise BadRequestException(f"Failed to fetch Meta templates: {err}")
+            items = res.json().get("data", [])
+            return [cls._normalize_template(item) for item in items]
+
+    @classmethod
+    async def create_template(
+        cls,
+        organization_id: uuid.UUID,
+        name: str,
+        category: str,
+        language: str,
+        body_text: str,
+        session: AsyncSession,
+        header_text: str | None = None,
+        footer_text: str | None = None,
+        body_examples: list[str] | None = None,
+        buttons: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        waba_id, token = await cls._resolve_waba_and_token(organization_id, session)
+
+        clean_name = re.sub(r"[^a-z0-9_]", "_", name.strip().lower())
+        clean_name = re.sub(r"_+", "_", clean_name).strip("_")
+        if not clean_name:
+            raise BadRequestException("Template name must contain letters or numbers.")
+
+        clean_body = body_text.strip()
+        if not clean_body:
+            raise BadRequestException("Template body text is required.")
+
+        components: list[dict[str, Any]] = []
+        if header_text and header_text.strip():
+            components.append(
+                {
+                    "type": "HEADER",
+                    "format": "TEXT",
+                    "text": header_text.strip(),
+                }
+            )
+
+        body_comp: dict[str, Any] = {"type": "BODY", "text": clean_body}
+        placeholders = sorted({int(m) for m in re.findall(r"\{\{(\d+)\}\}", clean_body)})
+        if placeholders:
+            provided = [str(v).strip() for v in (body_examples or []) if str(v).strip()]
+            samples = [
+                provided[idx] if idx < len(provided) else f"Sample {p}"
+                for idx, p in enumerate(placeholders)
+            ]
+            body_comp["example"] = {"body_text": [samples]}
+        components.append(body_comp)
+
+        if footer_text and footer_text.strip():
+            components.append({"type": "FOOTER", "text": footer_text.strip()})
+
+        if buttons:
+            clean_buttons: list[dict[str, Any]] = []
+            for btn in buttons[:3]:
+                btype = str(btn.get("type", "QUICK_REPLY")).upper()
+                btext = str(btn.get("text", "")).strip()
+                if not btext:
+                    continue
+                if btype == "URL" and btn.get("url"):
+                    clean_buttons.append(
+                        {"type": "URL", "text": btext, "url": str(btn["url"]).strip()}
+                    )
+                elif btype == "PHONE_NUMBER" and btn.get("phone_number"):
+                    clean_buttons.append(
+                        {
+                            "type": "PHONE_NUMBER",
+                            "text": btext,
+                            "phone_number": str(btn["phone_number"]).strip(),
+                        }
+                    )
+                else:
+                    clean_buttons.append({"type": "QUICK_REPLY", "text": btext})
+            if clean_buttons:
+                components.append({"type": "BUTTONS", "buttons": clean_buttons})
+
+        payload = {
+            "name": clean_name,
+            "language": language.strip() or "en_US",
+            "category": category.strip().upper(),
+            "components": components,
+        }
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.post(
+                f"{settings.meta_base_url}/{waba_id}/message_templates",
+                headers={"Authorization": f"Bearer {token}"},
+                json=payload,
+            )
+            if res.status_code not in (200, 201):
+                try:
+                    err_obj = res.json().get("error") or {}
+                    err = err_obj.get("error_user_msg") or err_obj.get("message") or res.text[:250]
+                except Exception:
+                    err = res.text[:250]
+                raise BadRequestException(f"Meta rejected template submission: {err}")
+            data = res.json()
+            return {
+                "id": str(data.get("id", "")),
+                "name": clean_name,
+                "status": str(data.get("status", "PENDING")),
+                "category": str(data.get("category", payload["category"])),
+                "language": payload["language"],
+            }
+
+    @classmethod
+    async def delete_template(
+        cls,
+        organization_id: uuid.UUID,
+        template_name: str,
+        session: AsyncSession,
+    ) -> None:
+        waba_id, token = await cls._resolve_waba_and_token(organization_id, session)
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.delete(
+                f"{settings.meta_base_url}/{waba_id}/message_templates",
+                headers={"Authorization": f"Bearer {token}"},
+                params={"name": template_name.strip()},
+            )
+            if res.status_code not in (200, 204):
+                try:
+                    err = (res.json().get("error") or {}).get("message", res.text[:200])
+                except Exception:
+                    err = res.text[:200]
+                raise BadRequestException(f"Failed to delete Meta template: {err}")
