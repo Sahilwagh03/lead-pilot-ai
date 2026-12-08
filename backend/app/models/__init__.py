@@ -43,6 +43,7 @@ from app.models.message import (
 )
 from app.models.organization import (
     ChannelProvider,
+    InstagramChannel,
     Organization,
     OrganizationRole,
     OrganizationStatus,

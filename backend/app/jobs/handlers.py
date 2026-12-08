@@ -606,3 +606,245 @@ async def handle_twilio_message_job(
     await session.commit()
     logger.info("Successfully dispatched Twilio AI reply (SID: %s) for lead id=%s", outbound_sid, lead.id)
 
+
+async def handle_instagram_message_job(
+    session: AsyncSession,
+    payload: dict[str, Any],
+    ai_client: GeminiAIClient | None = None,
+) -> None:
+    """Process incoming Instagram DM / Message Request and reply with the org's AI Playbook."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from app.models.organization import InstagramChannel
+    from app.services.instagram.client import InstagramClient
+
+    event_id = payload.get("webhook_event_id")
+    ig_account_id = str(payload.get("instagram_account_id") or "").strip()
+    messaging_event = payload.get("messaging_event") or {}
+    msg_obj = messaging_event.get("message") or {}
+
+    mid = str(msg_obj.get("mid") or "").strip()
+    sender_id = str((messaging_event.get("sender") or {}).get("id") or "").strip()
+    text_body = (msg_obj.get("text") or "").strip()
+
+    if not mid or not sender_id:
+        return
+
+    # 1. Resolve active Instagram channel & organization
+    channel = (
+        await session.execute(
+            select(InstagramChannel).where(
+                InstagramChannel.instagram_account_id == ig_account_id,
+                InstagramChannel.status == "ACTIVE",
+            )
+        )
+    ).scalar_one_or_none()
+    if not channel or not channel.access_token:
+        logger.warning("No active InstagramChannel for account %s; skipping.", ig_account_id)
+        return
+
+    resolved_org_id = channel.organization_id
+    ig_client = InstagramClient(
+        access_token=channel.access_token,
+        instagram_account_id=channel.instagram_account_id,
+    )
+
+    lead_repo = LeadRepository(session)
+    conv_repo = ConversationRepository(session)
+    msg_repo = MessageRepository(session)
+    tag_repo = TagRepository(session)
+    ai_run_repo = AIRunRepository(session)
+    context_service = ConversationContextService(session)
+    know_repo = KnowledgeRepository(session)
+    qual_orchestrator = QualificationOrchestrator(session)
+    ai = ai_client or GeminiAIClient()
+
+    # 2. Fetch sender profile best-effort and upsert Lead + Conversation(channel="INSTAGRAM")
+    existing_lead = await lead_repo.get_by_instagram_user_id(sender_id)
+    ig_username = existing_lead.instagram_username if existing_lead else None
+    ig_name = existing_lead.name if existing_lead else None
+    if not existing_lead or not ig_username:
+        profile = await ig_client.get_user_profile(sender_id)
+        ig_username = profile.get("username") or ig_username
+        ig_name = profile.get("name") or ig_name
+
+    lead, is_new_lead = await lead_repo.create_or_get_instagram_lead(
+        instagram_user_id=sender_id,
+        username=ig_username,
+        name=ig_name,
+    )
+    if is_new_lead or lead.organization_id is None:
+        lead.organization_id = resolved_org_id
+
+    conv, is_new_conv = await conv_repo.get_or_create_by_lead_id(lead.id, channel="INSTAGRAM")
+    conv.channel = "INSTAGRAM"
+    if conv.organization_id is None:
+        conv.organization_id = resolved_org_id
+
+    now_ts = utc_now()
+    conv.customer_service_window_expires_at = now_ts + timedelta(hours=24)
+    conv.last_customer_message_at = now_ts
+    conv.last_message_at = now_ts
+    lead.last_customer_message_at = now_ts
+    lead.last_contact_at = now_ts
+
+    # 3. Duplicate check and persist inbound message
+    existing_msg = await msg_repo.get_by_whatsapp_id(mid)
+    if existing_msg:
+        logger.info("Instagram message %s already persisted. Skipping duplicate.", mid)
+        return
+
+    attachments = msg_obj.get("attachments") or []
+    content_text = text_body or ("[Instagram Media Attachment]" if attachments else "[Unsupported message]")
+    await msg_repo.create_message(
+        conversation_id=conv.id,
+        direction=MessageDirection.INBOUND,
+        sender_type=SenderType.CUSTOMER,
+        message_type=MessageType.TEXT if text_body else MessageType.IMAGE,
+        content=content_text,
+        whatsapp_message_id=mid,
+        media_metadata={"attachments": attachments} if attachments else None,
+        delivery_status=DeliveryStatus.DELIVERED,
+        received_at=now_ts,
+        organization_id=resolved_org_id,
+    )
+
+    # 4. Guard checks (mode, global AI, auto_reply_requests)
+    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+        await session.commit()
+        return
+    if not settings.AI_ENABLED:
+        await session.commit()
+        return
+    if is_new_conv and not channel.auto_reply_requests:
+        logger.info("Instagram auto_reply_requests disabled for org %s; saved without auto-reply.", resolved_org_id)
+        await session.commit()
+        return
+
+    # 5. Execute v2 Business Playbook Context Engine (or v1 fallback)
+    all_tags = await tag_repo.get_all_tags()
+    allowed_tag_names = [t.name for t in all_tags]
+    analysis = None
+    metrics: dict[str, Any] = {}
+
+    if settings.AI_CONTEXT_ENGINE == "v2":
+        try:
+            from app.services.ai.context_builder import RuntimeContextBuilder
+            from app.services.playbook.service import PlaybookService
+
+            pb_service = PlaybookService(session)
+            playbook_version = await pb_service.get_active_playbook_version(resolved_org_id)
+            if playbook_version:
+                context_builder = RuntimeContextBuilder(session)
+                runtime_context = await context_builder.build_runtime_context(
+                    lead=lead,
+                    conversation_id=conv.id,
+                    latest_message=content_text,
+                )
+                analysis, metrics = await ai.generate_with_playbook(
+                    runtime_context=runtime_context,
+                    playbook_version=playbook_version,
+                    allowed_tags=allowed_tag_names,
+                )
+        except Exception as exc:
+            logger.error("Instagram v2 Context Engine failed: %s. Falling back to v1.", exc)
+            analysis = None
+
+    if not analysis:
+        context = await context_service.build_context(lead, conv.id)
+        knowledge_entries = await know_repo.get_active_entries()
+        analysis, metrics = await ai.generate_reply_and_analysis(
+            context=context,
+            latest_message=content_text,
+            knowledge_entries=knowledge_entries,
+            allowed_tags=allowed_tag_names,
+        )
+
+    await session.refresh(conv)
+    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
+        await session.commit()
+        return
+
+    # 6. Google Meet auto-scheduling if requested
+    if getattr(analysis, "meeting_requested", False) and getattr(analysis, "meeting_datetime_iso", None):
+        try:
+            from app.services.integrations.google_meet import GoogleMeetService, SlotConflictError
+
+            conn = await GoogleMeetService.get_connection(resolved_org_id, session)
+            if conn:
+                parsed_dt = datetime.fromisoformat(analysis.meeting_datetime_iso)
+                try:
+                    meeting = await GoogleMeetService.schedule_meet_for_lead(
+                        organization_id=resolved_org_id,
+                        lead_id=lead.id,
+                        title=analysis.meeting_topic or f"Discovery Call - {lead.name or lead.instagram_username or sender_id}",
+                        start_time=parsed_dt,
+                        duration_minutes=30,
+                        timezone=settings.DEFAULT_TIMEZONE,
+                        session=session,
+                        description=analysis.conversation_summary,
+                        attendee_email=analysis.attendee_email,
+                        booked_by="AI",
+                    )
+                    if meeting.meet_link:
+                        local_dt = meeting.start_time.astimezone(ZoneInfo(meeting.timezone))
+                        when_str = local_dt.strftime("%d %b %Y at %I:%M %p")
+                        analysis.reply = (
+                            f"{analysis.reply.rstrip()}\n\n"
+                            f"Meeting Confirmed: {when_str} ({meeting.timezone})\n"
+                            f"Google Meet: {meeting.meet_link}"
+                        )
+                except SlotConflictError as conflict_exc:
+                    tz = ZoneInfo(settings.DEFAULT_TIMEZONE)
+                    req_str = parsed_dt.astimezone(tz).strftime("%d %b at %I:%M %p")
+                    if conflict_exc.suggested_slots:
+                        opts = " or ".join(
+                            s.astimezone(tz).strftime("%d %b at %I:%M %p")
+                            for s in conflict_exc.suggested_slots
+                        )
+                        analysis.reply = (
+                            f"Our {req_str} slot is already booked. "
+                            f"Would {opts} ({settings.DEFAULT_TIMEZONE}) work instead?"
+                        )
+        except Exception as meet_exc:
+            logger.warning("Instagram AI Google Meet auto-schedule skipped: %s", meet_exc)
+
+    # 7. Dispatch reply via Instagram Messaging API (accepts Message Request automatically)
+    outbound_res = await ig_client.send_text_message(
+        recipient_igsid=sender_id,
+        body=analysis.reply,
+    )
+    outbound_mid = outbound_res.get("message_id")
+
+    await qual_orchestrator.process_ai_analysis(lead, analysis)
+    await ai_run_repo.record_run(
+        conversation_id=conv.id,
+        model=metrics.get("model", settings.GEMINI_MODEL),
+        input_token_count=metrics.get("input_tokens", 0),
+        output_token_count=metrics.get("output_tokens", 0),
+        latency=metrics.get("latency", 0.0),
+        status=metrics.get("status", "SUCCESS"),
+        error=metrics.get("error"),
+    )
+
+    conv.last_message_at = utc_now()
+    await msg_repo.create_message(
+        conversation_id=conv.id,
+        direction=MessageDirection.OUTBOUND,
+        sender_type=SenderType.AI,
+        message_type=MessageType.TEXT,
+        content=analysis.reply,
+        whatsapp_message_id=outbound_mid,
+        delivery_status=DeliveryStatus.SENT,
+        reply_to_message_id=mid,
+        sent_at=utc_now(),
+        organization_id=resolved_org_id,
+    )
+
+    if event_id:
+        webhook_repo = WebhookRepository(session)
+        await webhook_repo.mark_processed(event_id, WebhookProcessingStatus.COMPLETED)
+
+    await session.commit()
+    logger.info("Successfully processed Instagram message job for event %s", event_id)
+

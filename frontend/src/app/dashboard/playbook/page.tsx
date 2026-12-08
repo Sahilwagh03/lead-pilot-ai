@@ -873,9 +873,15 @@ export default function PlaybookEditorPage() {
               <div className="space-y-1.5">
                 <Label>Restrictions (one per line)</Label>
                 <Textarea
-                  rows={3}
+                  rows={6}
                   value={commConfig.communication_restrictions.join("\n")}
                   onChange={(e) =>
+                    setCommConfig({
+                      ...commConfig,
+                      communication_restrictions: e.target.value.split("\n"),
+                    })
+                  }
+                  onBlur={(e) =>
                     setCommConfig({
                       ...commConfig,
                       communication_restrictions: e.target.value

@@ -175,9 +175,17 @@ export default function LeadsPipelinePage() {
                       {lead.name || "Unknown Contact"}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <Phone className="h-3 w-3" />+{lead.whatsapp_phone}
-                      </span>
+                      {lead.whatsapp_phone ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Phone className="h-3 w-3" />+{lead.whatsapp_phone}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-pink-500">
+                          {lead.instagram_username
+                            ? `@${lead.instagram_username}`
+                            : `IG ${lead.instagram_user_id?.slice(-6) ?? ""}`}
+                        </span>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -214,7 +222,13 @@ export default function LeadsPipelinePage() {
                         onClick={() =>
                           setConfirmDeleteLead({
                             id: lead.id,
-                            label: lead.name || `+${lead.whatsapp_phone}`,
+                            label:
+                              lead.name ||
+                              (lead.whatsapp_phone
+                                ? `+${lead.whatsapp_phone}`
+                                : lead.instagram_username
+                                  ? `@${lead.instagram_username}`
+                                  : "Lead"),
                           })
                         }
                       >
@@ -238,8 +252,12 @@ export default function LeadsPipelinePage() {
           <DialogHeader>
             <DialogTitle>{leadDetail?.name || "Lead Details"}</DialogTitle>
             <DialogDescription>
-              +{leadDetail?.whatsapp_phone} • Score{" "}
-              {leadDetail?.lead_score ?? 0}
+              {leadDetail?.whatsapp_phone
+                ? `+${leadDetail.whatsapp_phone}`
+                : leadDetail?.instagram_username
+                  ? `@${leadDetail.instagram_username}`
+                  : "Instagram DM"}{" "}
+              • Score {leadDetail?.lead_score ?? 0}
             </DialogDescription>
           </DialogHeader>
 
@@ -485,11 +503,18 @@ export default function LeadsPipelinePage() {
           open={openMeetDialog}
           onOpenChange={setOpenMeetDialog}
           leadId={leadDetail.id}
-          leadName={leadDetail.name || leadDetail.whatsapp_phone}
+          leadName={
+            leadDetail.name ||
+            leadDetail.whatsapp_phone ||
+            leadDetail.instagram_username
+          }
           defaultTitle={
             leadDetail.qualification?.service_interest
               ? `${leadDetail.qualification.service_interest} Consultation — ${
-                  leadDetail.name || leadDetail.whatsapp_phone
+                  leadDetail.name ||
+                  leadDetail.whatsapp_phone ||
+                  leadDetail.instagram_username ||
+                  "Lead"
                 }`
               : undefined
           }

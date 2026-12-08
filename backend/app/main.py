@@ -14,6 +14,7 @@ from app.api.v1.conversations import router as conversations_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.knowledge import router as knowledge_router
 from app.api.v1.knowledge_import import router as knowledge_import_router
+from app.api.v1.instagram_integrations import instagram_integrations_router
 from app.api.v1.leads import router as leads_router
 from app.api.v1.meetings import integrations_router as google_integrations_router
 from app.api.v1.meetings import meetings_router
@@ -23,6 +24,7 @@ from app.api.v1.playbook import router as playbook_router
 from app.api.v1.rbac import router as rbac_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.tags import router as tags_router
+from app.api.webhooks.instagram import router as instagram_webhook_router
 from app.api.webhooks.twilio import router as twilio_webhook_router
 from app.api.webhooks.whatsapp import router as whatsapp_webhook_router
 from app.core.config import settings
@@ -88,6 +90,7 @@ app.include_router(leads_router, prefix="/api/v1")
 app.include_router(meetings_router, prefix="/api/v1")
 app.include_router(google_integrations_router, prefix="/api/v1")
 app.include_router(meta_integrations_router, prefix="/api/v1")
+app.include_router(instagram_integrations_router, prefix="/api/v1")
 app.include_router(conversations_router, prefix="/api/v1")
 app.include_router(tags_router, prefix="/api/v1")
 app.include_router(knowledge_router, prefix="/api/v1")
@@ -97,3 +100,4 @@ app.include_router(settings_router, prefix="/api/v1")
 app.include_router(campaigns_router, prefix="/api/v1")
 app.include_router(twilio_webhook_router)
 app.include_router(whatsapp_webhook_router)
+app.include_router(instagram_webhook_router)

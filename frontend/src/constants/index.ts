@@ -98,6 +98,13 @@ export const API_ENDPOINTS = {
     META_TEMPLATES: "/integrations/meta/templates",
     META_TEMPLATE_DELETE: (name: string) =>
       `/integrations/meta/templates/${name}`,
+    INSTAGRAM_STATUS: "/integrations/instagram/status",
+    INSTAGRAM_CONNECT_URL: "/integrations/instagram/connect-url",
+    INSTAGRAM_CONNECT: "/integrations/instagram/connect",
+    INSTAGRAM_SETTINGS: "/integrations/instagram/settings",
+    INSTAGRAM_REFRESH_TOKEN: "/integrations/instagram/refresh-token",
+    INSTAGRAM_SYNC_REQUESTS: "/integrations/instagram/sync-requests",
+    INSTAGRAM_DISCONNECT: "/integrations/instagram/disconnect",
   },
   MEETINGS: {
     LIST: "/meetings",

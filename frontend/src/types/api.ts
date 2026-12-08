@@ -324,8 +324,10 @@ export interface Lead {
   id: string;
   name?: string | null;
   email?: string | null;
-  whatsapp_phone: string;
+  whatsapp_phone?: string | null;
   whatsapp_contact_id?: string | null;
+  instagram_user_id?: string | null;
+  instagram_username?: string | null;
   source: string;
   current_status: LeadStatus;
   temperature: LeadTemperature;
@@ -488,4 +490,24 @@ export interface CampaignAttribution {
   source_metadata?: Record<string, unknown> | null;
   ctwa_clid?: string | null;
   first_seen_at: string;
+}
+
+export interface InstagramAccountInfo {
+  id: string;
+  instagram_account_id: string;
+  username?: string | null;
+  name?: string | null;
+  profile_picture_url?: string | null;
+  auto_reply_requests: boolean;
+  token_expires_at?: string | null;
+  masked_token?: string | null;
+  status: string;
+}
+
+export interface InstagramIntegrationStatus {
+  connected: boolean;
+  oauth_enabled: boolean;
+  redirect_uri: string;
+  verify_token: string;
+  account?: InstagramAccountInfo | null;
 }

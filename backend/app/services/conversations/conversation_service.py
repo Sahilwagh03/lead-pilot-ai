@@ -122,41 +122,59 @@ class ConversationService:
             conv.customer_service_window_expires_at
         )
 
-        if not within_window and not template_name:
-            raise BadRequestException(
-                "Outside 24-hour customer service messaging window. "
-                "An approved Meta message template is required to message this customer."
-            )
+        if conv.channel == "INSTAGRAM":
+            if not within_window:
+                raise BadRequestException(
+                    "Outside Instagram 24-hour messaging window."
+                )
+            if not lead.instagram_user_id:
+                raise BadRequestException("Lead is missing Instagram user ID (IGSID).")
+            from app.services.instagram.client import InstagramClient
 
-        # Dispatch via configured WhatsApp Provider (Meta org channel or fallback)
-        provider = self.wa_provider
-        if self._custom_wa_provider is None and isinstance(provider, MetaWhatsAppProvider):
             org_id = lead.organization_id or uuid.UUID("00000000-0000-0000-0000-000000000001")
-            org_client = self._custom_wa_client or await WhatsAppClient.for_organization(org_id, self.session)
-            provider = MetaWhatsAppProvider(client=org_client)
-
-        outbound_sid = None
-        if template_name:
-            if isinstance(provider, MetaWhatsAppProvider):
-                outbound_sid = await provider.send_template(
-                    to=lead.whatsapp_phone,
-                    template_id=template_name,
-                    variables=template_variables or [],
-                    language_code=template_language or "en_US",
-                )
-            else:
-                outbound_sid = await provider.send_template(
-                    to=lead.whatsapp_phone,
-                    template_id=template_name,
-                    variables={str(i + 1): v for i, v in enumerate(template_variables or [])},
-                )
-            msg_type = MessageType.TEMPLATE
-        else:
-            outbound_sid = await provider.send_text(
-                to=lead.whatsapp_phone,
+            ig_client = await InstagramClient.for_organization(org_id, self.session)
+            ig_res = await ig_client.send_text_message(
+                recipient_igsid=lead.instagram_user_id,
                 body=content,
             )
+            outbound_sid = ig_res.get("message_id")
             msg_type = MessageType.TEXT
+        else:
+            if not within_window and not template_name:
+                raise BadRequestException(
+                    "Outside 24-hour customer service messaging window. "
+                    "An approved Meta message template is required to message this customer."
+                )
+
+            # Dispatch via configured WhatsApp Provider (Meta org channel or fallback)
+            provider = self.wa_provider
+            if self._custom_wa_provider is None and isinstance(provider, MetaWhatsAppProvider):
+                org_id = lead.organization_id or uuid.UUID("00000000-0000-0000-0000-000000000001")
+                org_client = self._custom_wa_client or await WhatsAppClient.for_organization(org_id, self.session)
+                provider = MetaWhatsAppProvider(client=org_client)
+
+            outbound_sid = None
+            if template_name:
+                if isinstance(provider, MetaWhatsAppProvider):
+                    outbound_sid = await provider.send_template(
+                        to=lead.whatsapp_phone,
+                        template_id=template_name,
+                        variables=template_variables or [],
+                        language_code=template_language or "en_US",
+                    )
+                else:
+                    outbound_sid = await provider.send_template(
+                        to=lead.whatsapp_phone,
+                        template_id=template_name,
+                        variables={str(i + 1): v for i, v in enumerate(template_variables or [])},
+                    )
+                msg_type = MessageType.TEMPLATE
+            else:
+                outbound_sid = await provider.send_text(
+                    to=lead.whatsapp_phone,
+                    body=content,
+                )
+                msg_type = MessageType.TEXT
 
         # Automatically switch mode to HUMAN_ACTIVE to prevent AI collisions
         conv.mode = ConversationMode.HUMAN_ACTIVE
