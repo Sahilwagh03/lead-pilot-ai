@@ -43,6 +43,11 @@ export const API_ENDPOINTS = {
   AGENT_SETUP: {
     EXTRACT: "/agent-setup/extract",
   },
+  KNOWLEDGE: {
+    LIST: "/knowledge",
+    CREATE: "/knowledge",
+    DETAIL: (id: string) => `/knowledge/${id}`,
+  },
   KNOWLEDGE_IMPORT: {
     TEXT: "/knowledge/import/text",
     WEBSITE: "/knowledge/import/website",
@@ -51,6 +56,9 @@ export const API_ENDPOINTS = {
     SOURCES: "/knowledge/import/sources",
     MARKDOWN: (sourceId: string) => `/knowledge/import/${sourceId}/markdown`,
     POPULATE_PLAYBOOK: (sourceId: string) => `/knowledge/import/${sourceId}/populate-playbook`,
+  },
+  CAMPAIGNS: {
+    LIST: "/campaigns",
   },
   AGENTS: {
     LIST: "/agents",

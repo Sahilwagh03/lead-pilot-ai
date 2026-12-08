@@ -80,23 +80,53 @@ class MetaWhatsAppService:
             raise BadRequestException("Meta OAuth is not configured on the server")
 
         async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.get(
-                f"{settings.meta_base_url}/oauth/access_token",
-                params={
-                    "client_id": settings.META_APP_ID,
-                    "client_secret": settings.META_APP_SECRET,
-                    "redirect_uri": settings.META_REDIRECT_URI,
-                    "code": code,
-                },
-            )
+            try:
+                res = await client.get(
+                    f"{settings.meta_base_url}/oauth/access_token",
+                    params={
+                        "client_id": settings.META_APP_ID,
+                        "client_secret": settings.META_APP_SECRET,
+                        "redirect_uri": settings.META_REDIRECT_URI,
+                        "code": code,
+                    },
+                )
+            except httpx.HTTPError as exc:
+                raise BadRequestException(
+                    f"Unable to reach Meta OAuth endpoint: {exc}"
+                ) from exc
+
             if res.status_code != 200:
                 logger.error("Meta OAuth token exchange failed: %s", res.text)
                 raise BadRequestException(f"Failed to exchange Meta OAuth code: {res.text[:200]}")
             data = res.json()
-            token = data.get("access_token")
-            if not token:
+            short_lived_token = data.get("access_token")
+            if not short_lived_token:
                 raise BadRequestException("Meta OAuth response did not include an access_token")
-            return str(token)
+
+            # Upgrade short-lived (~1-2h) OAuth token to a 60-day long-lived token
+            try:
+                exchange_res = await client.get(
+                    f"{settings.meta_base_url}/oauth/access_token",
+                    params={
+                        "grant_type": "fb_exchange_token",
+                        "client_id": settings.META_APP_ID,
+                        "client_secret": settings.META_APP_SECRET,
+                        "fb_exchange_token": str(short_lived_token),
+                    },
+                )
+                if exchange_res.status_code == 200:
+                    long_lived_token = exchange_res.json().get("access_token")
+                    if long_lived_token:
+                        return str(long_lived_token)
+                logger.warning(
+                    "Meta long-lived token exchange returned %s: %s",
+                    exchange_res.status_code,
+                    exchange_res.text[:200],
+                )
+            except httpx.HTTPError as exc:
+                logger.warning("Meta long-lived token exchange failed: %s", exc)
+
+            return str(short_lived_token)
 
     @classmethod
     async def get_active_channel(
@@ -572,14 +602,19 @@ class MetaWhatsAppService:
     ) -> list[dict[str, Any]]:
         waba_id, token = await cls._resolve_waba_and_token(organization_id, session)
         async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.get(
-                f"{settings.meta_base_url}/{waba_id}/message_templates",
-                headers={"Authorization": f"Bearer {token}"},
-                params={
-                    "fields": "id,name,status,category,language,components,rejected_reason",
-                    "limit": "100",
-                },
-            )
+            try:
+                res = await client.get(
+                    f"{settings.meta_base_url}/{waba_id}/message_templates",
+                    headers={"Authorization": f"Bearer {token}"},
+                    params={
+                        "fields": "id,name,status,category,language,components,rejected_reason",
+                        "limit": "100",
+                    },
+                )
+            except httpx.HTTPError as exc:
+                raise BadRequestException(
+                    f"Unable to reach Meta Graph API right now: {exc}"
+                ) from exc
             if res.status_code != 200:
                 try:
                     err = (res.json().get("error") or {}).get("message", res.text[:200])
@@ -670,11 +705,16 @@ class MetaWhatsAppService:
         }
 
         async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.post(
-                f"{settings.meta_base_url}/{waba_id}/message_templates",
-                headers={"Authorization": f"Bearer {token}"},
-                json=payload,
-            )
+            try:
+                res = await client.post(
+                    f"{settings.meta_base_url}/{waba_id}/message_templates",
+                    headers={"Authorization": f"Bearer {token}"},
+                    json=payload,
+                )
+            except httpx.HTTPError as exc:
+                raise BadRequestException(
+                    f"Unable to reach Meta Graph API right now: {exc}"
+                ) from exc
             if res.status_code not in (200, 201):
                 try:
                     err_obj = res.json().get("error") or {}
@@ -700,11 +740,16 @@ class MetaWhatsAppService:
     ) -> None:
         waba_id, token = await cls._resolve_waba_and_token(organization_id, session)
         async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.delete(
-                f"{settings.meta_base_url}/{waba_id}/message_templates",
-                headers={"Authorization": f"Bearer {token}"},
-                params={"name": template_name.strip()},
-            )
+            try:
+                res = await client.delete(
+                    f"{settings.meta_base_url}/{waba_id}/message_templates",
+                    headers={"Authorization": f"Bearer {token}"},
+                    params={"name": template_name.strip()},
+                )
+            except httpx.HTTPError as exc:
+                raise BadRequestException(
+                    f"Unable to reach Meta Graph API right now: {exc}"
+                ) from exc
             if res.status_code not in (200, 204):
                 try:
                     err = (res.json().get("error") or {}).get("message", res.text[:200])

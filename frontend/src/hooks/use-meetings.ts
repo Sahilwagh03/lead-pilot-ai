@@ -93,6 +93,21 @@ export function useDisconnectGoogleMeet() {
   });
 }
 
+export function useAllMeetings() {
+  const { activeOrgId } = useAuth();
+  return useQuery({
+    queryKey: ["meetings", activeOrgId, "all"],
+    enabled: Boolean(activeOrgId),
+    queryFn: async () => {
+      const { data } = await apiClient.get<LeadMeeting[]>(
+        API_ENDPOINTS.MEETINGS.LIST,
+        { params: { organization_id: activeOrgId } }
+      );
+      return data;
+    },
+  });
+}
+
 export function useLeadMeetings(leadId: string | null | undefined) {
   const { activeOrgId } = useAuth();
   return useQuery({

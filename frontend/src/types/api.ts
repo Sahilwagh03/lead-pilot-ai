@@ -419,3 +419,73 @@ export interface ScheduleMeetingRequest {
   attendee_email?: string;
   send_whatsapp_notification: boolean;
 }
+
+export type KnowledgeCategory =
+  | "BUSINESS_INFO"
+  | "SERVICES"
+  | "PRICING"
+  | "FAQ"
+  | "PROCESS"
+  | "POLICIES"
+  | "CONTACT"
+  | "OTHER";
+
+export interface KnowledgeEntry {
+  id: string;
+  category: KnowledgeCategory;
+  title: string;
+  question?: string | null;
+  answer?: string | null;
+  content: string;
+  language: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeCreateRequest {
+  category: KnowledgeCategory;
+  title: string;
+  question?: string | null;
+  answer?: string | null;
+  content: string;
+  language?: string;
+  is_active?: boolean;
+}
+
+export interface KnowledgeUpdateRequest {
+  category?: KnowledgeCategory;
+  title?: string;
+  question?: string | null;
+  answer?: string | null;
+  content?: string;
+  language?: string;
+  is_active?: boolean;
+}
+
+export interface KnowledgeSource {
+  id: string;
+  organization_id: string;
+  source_type: string;
+  title: string;
+  source_url?: string | null;
+  original_filename?: string | null;
+  file_reference?: string | null;
+  extraction_status: string;
+  extracted_content: string;
+  source_metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CampaignAttribution {
+  id: string;
+  lead_id: string;
+  conversation_id?: string | null;
+  source_type: string;
+  source_id?: string | null;
+  source_url?: string | null;
+  source_metadata?: Record<string, unknown> | null;
+  ctwa_clid?: string | null;
+  first_seen_at: string;
+}

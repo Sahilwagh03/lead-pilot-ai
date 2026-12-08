@@ -658,8 +658,8 @@ export default function TeamManagementPage() {
 
       {/* Create / Edit Role Permissions Dialog */}
       <Dialog open={openRoleDialog} onOpenChange={setOpenRoleDialog}>
-        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-3xl w-[95vw] max-h-[90vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
             <DialogTitle>
               {editingRole ? `Edit Role: ${editingRole.name}` : "Create Custom Role"}
             </DialogTitle>
@@ -667,60 +667,66 @@ export default function TeamManagementPage() {
               Select which permissions belong to this role.
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleSaveRole} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label>Role Name *</Label>
-              <Input
-                value={roleName}
-                onChange={(e) => setRoleName(e.target.value)}
-                disabled={Boolean(editingRole?.is_system)}
-                placeholder="e.g. Sales Executive"
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Description</Label>
-              <Input
-                value={roleDesc}
-                onChange={(e) => setRoleDesc(e.target.value)}
-                placeholder="What can this role do?"
-              />
-            </div>
-            <div className="space-y-3">
-              <Label>Permissions</Label>
-              {Object.entries(permissionsByCategory).map(([cat, perms]) => (
-                <div key={cat} className="rounded-lg border p-3 space-y-2">
-                  <p className="text-xs font-semibold text-muted-foreground">
-                    {cat}
-                  </p>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {perms.map((p) => {
-                      const checked = selectedPermIds.includes(p.id);
-                      return (
-                        <label
-                          key={p.id}
-                          className="flex items-start gap-2 text-xs cursor-pointer"
-                        >
-                          <input
-                            type="checkbox"
-                            className="mt-0.5 rounded border-input"
-                            checked={checked}
-                            onChange={() => togglePerm(p.id)}
-                          />
-                          <div>
-                            <p className="font-medium">{p.name}</p>
-                            <p className="text-[11px] font-mono text-muted-foreground">
-                              {p.code}
-                            </p>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
+          <form onSubmit={handleSaveRole} className="flex flex-col flex-1 min-h-0">
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 space-y-4">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label>Role Name *</Label>
+                  <Input
+                    value={roleName}
+                    onChange={(e) => setRoleName(e.target.value)}
+                    disabled={Boolean(editingRole?.is_system)}
+                    placeholder="e.g. Sales Executive"
+                    required
+                  />
                 </div>
-              ))}
+                <div className="space-y-1.5">
+                  <Label>Description</Label>
+                  <Input
+                    value={roleDesc}
+                    onChange={(e) => setRoleDesc(e.target.value)}
+                    placeholder="What can this role do?"
+                  />
+                </div>
+              </div>
+              <div className="space-y-3">
+                <Label>Permissions</Label>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {Object.entries(permissionsByCategory).map(([cat, perms]) => (
+                    <div key={cat} className="rounded-lg border p-3 space-y-2">
+                      <p className="text-xs font-semibold text-muted-foreground">
+                        {cat}
+                      </p>
+                      <div className="space-y-2">
+                        {perms.map((p) => {
+                          const checked = selectedPermIds.includes(p.id);
+                          return (
+                            <label
+                              key={p.id}
+                              className="flex items-start gap-2 text-xs cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 rounded border-input"
+                                checked={checked}
+                                onChange={() => togglePerm(p.id)}
+                              />
+                              <div>
+                                <p className="font-medium">{p.name}</p>
+                                <p className="text-[11px] font-mono text-muted-foreground">
+                                  {p.code}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
-            <DialogFooter className="pt-2">
+            <DialogFooter className="m-0 px-6 py-4 border-t bg-background shrink-0">
               <Button
                 type="button"
                 variant="outline"
