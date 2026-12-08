@@ -324,16 +324,17 @@ export default function TemplatesPage() {
 
       {/* Create & Submit Template Dialog */}
       <Dialog open={openCreate} onOpenChange={setOpenCreate}>
-        <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
+        <DialogContent className="sm:max-w-4xl w-[95vw] max-h-[90vh] flex flex-col p-0 overflow-hidden">
+          <DialogHeader className="px-6 pt-6 pb-4 border-b shrink-0">
             <DialogTitle>Create &amp; Submit Meta Template</DialogTitle>
             <DialogDescription>
               Submit a new WhatsApp template directly to Meta for approval.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div className="grid gap-4 lg:grid-cols-12">
+          <form onSubmit={handleCreate} className="flex flex-col flex-1 min-h-0">
+            <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+              <div className="grid gap-6 lg:grid-cols-12">
               <div className="lg:col-span-7 space-y-3">
                 <div className="space-y-1.5">
                   <Label className="text-xs">Template Name *</Label>
@@ -485,7 +486,7 @@ export default function TemplatesPage() {
               </div>
 
               {/* Live Preview */}
-              <div className="lg:col-span-5 space-y-2">
+              <div className="lg:col-span-5 space-y-2 lg:sticky lg:top-0 self-start">
                 <Label className="text-xs">WhatsApp Preview</Label>
                 <div className="rounded-xl border bg-muted/30 p-4 space-y-2">
                   <div className="rounded-lg bg-card border p-3 text-xs space-y-1.5 shadow-sm">
@@ -508,9 +509,10 @@ export default function TemplatesPage() {
                   </div>
                 </div>
               </div>
+              </div>
             </div>
 
-            <DialogFooter>
+            <DialogFooter className="m-0 px-6 py-4 border-t bg-background shrink-0">
               <Button
                 type="button"
                 variant="outline"

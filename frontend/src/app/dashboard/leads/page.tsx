@@ -234,7 +234,7 @@ export default function LeadsPipelinePage() {
         open={Boolean(selectedLeadId)}
         onOpenChange={(open) => !open && setSelectedLeadId(null)}
       >
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{leadDetail?.name || "Lead Details"}</DialogTitle>
             <DialogDescription>
@@ -246,7 +246,7 @@ export default function LeadsPipelinePage() {
           {loadingDetail || !leadDetail ? (
             <Skeleton className="h-40 w-full" />
           ) : (
-            <div className="space-y-4 text-sm">
+            <div className="min-w-0 space-y-4 text-sm">
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs">Status</Label>
@@ -355,7 +355,7 @@ export default function LeadsPipelinePage() {
               )}
 
               {/* Google Meet Scheduling */}
-              <div className="rounded-lg border p-3 space-y-2.5">
+              <div className="min-w-0 rounded-lg border p-3 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold">
                     <Video className="h-3.5 w-3.5 text-primary" />
@@ -387,7 +387,7 @@ export default function LeadsPipelinePage() {
                             <span className="font-medium truncate">
                               {m.title}
                             </span>
-                            <Badge variant="outline" className="text-[10px]">
+                            <Badge variant="outline" className="shrink-0 text-[10px]">
                               {m.status}
                             </Badge>
                           </div>

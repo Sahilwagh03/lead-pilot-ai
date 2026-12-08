@@ -7,13 +7,16 @@ import {
   BookOpen,
   Bot,
   Building2,
+  Calendar,
   Check,
   ChevronsUpDown,
   Copy,
+  Database,
   FileText,
   LayoutDashboard,
   Loader2,
   LogOut,
+  Megaphone,
   MessageSquare,
   Moon,
   Plus,
@@ -81,8 +84,11 @@ const NAV_ITEMS = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
   { href: "/dashboard/onboarding", label: "AI Onboarding", icon: Sparkles },
   { href: "/dashboard/playbook", label: "Business Playbook", icon: BookOpen },
+  { href: "/dashboard/knowledge", label: "Knowledge Base", icon: Database },
   { href: "/dashboard/leads", label: "Leads Pipeline", icon: Users },
   { href: "/dashboard/inbox", label: "Live Inbox", icon: MessageSquare },
+  { href: "/dashboard/meetings", label: "Meetings", icon: Calendar },
+  { href: "/dashboard/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/dashboard/templates", label: "Templates", icon: FileText },
   { href: "/dashboard/team", label: "Team & Access", icon: Shield },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
@@ -295,7 +301,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <SidebarGroup>
             <SidebarGroupLabel>Platform</SidebarGroupLabel>
             <SidebarGroupContent>
-              <SidebarMenu className="gap-1.5">
+              <SidebarMenu className="gap-1">
                 {NAV_ITEMS.map((item) => {
                   const Icon = item.icon;
                   const active =
