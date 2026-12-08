@@ -53,6 +53,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export default function LiveInboxPage() {
   const [modeFilter, setModeFilter] = useState("ALL");
+  const [channelFilter, setChannelFilter] = useState("ALL");
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
   const [openMeetDialog, setOpenMeetDialog] = useState(false);
@@ -64,8 +65,11 @@ export default function LiveInboxPage() {
     (t) => t.status.toUpperCase() === "APPROVED"
   );
 
-  const { data: conversations, isLoading: loadingConvs } =
+  const { data: rawConversations, isLoading: loadingConvs } =
     useConversations(modeFilter);
+  const conversations = (rawConversations ?? []).filter((c) =>
+    channelFilter === "ALL" ? true : c.channel === channelFilter
+  );
   const { data: leads } = useLeads({ limit: 100 });
   const { data: messages, isLoading: loadingMsgs } =
     useConversationMessages(selectedConvId);
@@ -91,9 +95,14 @@ export default function LiveInboxPage() {
   const getLeadLabel = (leadId: string) => {
     const match = leads?.find((l) => l.id === leadId);
     if (!match) return `Lead ${leadId.slice(0, 6)}`;
-    return match.name
-      ? `${match.name} (+${match.whatsapp_phone})`
-      : `+${match.whatsapp_phone}`;
+    const contact = match.whatsapp_phone
+      ? `+${match.whatsapp_phone}`
+      : match.instagram_username
+        ? `@${match.instagram_username}`
+        : match.instagram_user_id
+          ? `IG ${match.instagram_user_id.slice(-6)}`
+          : "Contact";
+    return match.name ? `${match.name} (${contact})` : contact;
   };
 
   const handleSend = async (e: React.FormEvent) => {
@@ -111,30 +120,51 @@ export default function LiveInboxPage() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
-            Live WhatsApp Inbox
+            Live Inbox
           </h1>
           <p className="text-sm text-muted-foreground">
-            Monitor AI conversations in real time or pause AI to take over
-            manually.
+            Monitor WhatsApp &amp; Instagram AI conversations in real time or pause AI to take over manually.
           </p>
         </div>
-        <div className="w-48">
-          <Select
-            value={modeFilter}
-            onValueChange={(val) => val && setModeFilter(val)}
-          >
-            <SelectTrigger>
-              <SelectValue placeholder="Filter by mode" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="ALL">All Modes</SelectItem>
-              {CONVERSATION_MODE_OPTIONS.map((m) => (
-                <SelectItem key={m} value={m}>
-                  {m}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex h-9 items-center rounded-lg border bg-muted/40 p-1 text-xs">
+            {[
+              { value: "ALL", label: "All" },
+              { value: "WHATSAPP", label: "WhatsApp" },
+              { value: "INSTAGRAM", label: "Instagram" },
+            ].map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                onClick={() => setChannelFilter(tab.value)}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  channelFilter === tab.value
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <div className="w-40">
+            <Select
+              value={modeFilter}
+              onValueChange={(val) => val && setModeFilter(val)}
+            >
+              <SelectTrigger className="w-full">
+                <SelectValue placeholder="Filter by mode" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">All Modes</SelectItem>
+                {CONVERSATION_MODE_OPTIONS.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {m}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 
@@ -173,14 +203,26 @@ export default function LiveInboxPage() {
                       <span className="font-medium text-xs truncate min-w-0">
                         {getLeadLabel(conv.lead_id)}
                       </span>
-                      <Badge
-                        variant="outline"
-                        className={`text-[10px] shrink-0 ${getStatusColorClass(
-                          conv.mode
-                        )}`}
-                      >
-                        {conv.mode}
-                      </Badge>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Badge
+                          variant="outline"
+                          className={
+                            conv.channel === "INSTAGRAM"
+                              ? "text-[10px] border-pink-500/40 text-pink-500"
+                              : "text-[10px] border-emerald-500/40 text-emerald-500"
+                          }
+                        >
+                          {conv.channel === "INSTAGRAM" ? "IG" : "WA"}
+                        </Badge>
+                        <Badge
+                          variant="outline"
+                          className={`text-[10px] ${getStatusColorClass(
+                            conv.mode
+                          )}`}
+                        >
+                          {conv.mode}
+                        </Badge>
+                      </div>
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-1">
                       Last message {formatRelativeTime(conv.last_message_at)}
@@ -290,26 +332,32 @@ export default function LiveInboxPage() {
               </div>
 
               <form onSubmit={handleSend} className="p-3 border-t flex gap-2 shrink-0">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  title="Send approved WhatsApp template"
-                  onClick={() => {
-                    const first = approvedTemplates[0] ?? null;
-                    setSelectedTpl(first);
-                    setTplVars(
-                      first ? Array(first.variable_count).fill("") : []
-                    );
-                    setOpenTemplateDialog(true);
-                  }}
-                >
-                  <FileText className="h-4 w-4" />
-                </Button>
+                {selectedConv.channel !== "INSTAGRAM" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    title="Send approved WhatsApp template"
+                    onClick={() => {
+                      const first = approvedTemplates[0] ?? null;
+                      setSelectedTpl(first);
+                      setTplVars(
+                        first ? Array(first.variable_count).fill("") : []
+                      );
+                      setOpenTemplateDialog(true);
+                    }}
+                  >
+                    <FileText className="h-4 w-4" />
+                  </Button>
+                )}
                 <Input
                   value={replyText}
                   onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Send manual WhatsApp reply (switches mode to HUMAN_ACTIVE)..."
+                  placeholder={
+                    selectedConv.channel === "INSTAGRAM"
+                      ? "Send manual Instagram DM reply (switches mode to HUMAN_ACTIVE)..."
+                      : "Send manual WhatsApp reply (switches mode to HUMAN_ACTIVE)..."
+                  }
                   disabled={sendMessage.isPending}
                 />
                 <Button

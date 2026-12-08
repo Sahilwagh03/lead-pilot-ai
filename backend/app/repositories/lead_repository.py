@@ -26,6 +26,42 @@ class LeadRepository(BaseRepository[Lead]):
         result = await self.session.execute(query)
         return result.scalars().first()
 
+    async def get_by_instagram_user_id(self, ig_user_id: str) -> Lead | None:
+        query = select(Lead).where(Lead.instagram_user_id == ig_user_id.strip())
+        result = await self.session.execute(query)
+        return result.scalars().first()
+
+    async def create_or_get_instagram_lead(
+        self,
+        instagram_user_id: str,
+        username: str | None = None,
+        name: str | None = None,
+    ) -> tuple[Lead, bool]:
+        """Find existing lead by Instagram user ID (IGSID) or create a new lead record."""
+        ig_id = instagram_user_id.strip()
+        lead = await self.get_by_instagram_user_id(ig_id)
+        if lead:
+            if username and not lead.instagram_username:
+                lead.instagram_username = username
+            if name and not lead.name:
+                lead.name = name
+            await self.session.flush()
+            return lead, False
+
+        display_name = name or (f"@{username}" if username else f"IG {ig_id[-6:]}")
+        new_lead = Lead(
+            instagram_user_id=ig_id,
+            instagram_username=username,
+            name=display_name,
+            source=LeadSource.INSTAGRAM_DM,
+            current_status=LeadStatus.NEW,
+            temperature=LeadTemperature.UNCLASSIFIED,
+            lead_score=0,
+        )
+        self.session.add(new_lead)
+        await self.session.flush()
+        return new_lead, True
+
     async def create_or_get_lead(
         self,
         phone: str,

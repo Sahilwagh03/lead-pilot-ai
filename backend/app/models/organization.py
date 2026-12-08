@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -27,6 +27,7 @@ class OrganizationRole(str, enum.Enum):
 class ChannelProvider(str, enum.Enum):
     META_CLOUD = "META_CLOUD"
     TWILIO = "TWILIO"
+    INSTAGRAM = "INSTAGRAM"
     MOCK = "MOCK"
 
 
@@ -50,6 +51,7 @@ class Organization(Base, UUIDMixin, TimestampMixin):
     # Relationships
     users = relationship("OrganizationUser", back_populates="organization", cascade="all, delete-orphan")
     channels = relationship("WhatsAppChannel", back_populates="organization", cascade="all, delete-orphan")
+    instagram_channels = relationship("InstagramChannel", back_populates="organization", cascade="all, delete-orphan")
     leads = relationship("Lead", back_populates="organization", cascade="all, delete-orphan")
     conversations = relationship("Conversation", back_populates="organization", cascade="all, delete-orphan")
 
@@ -126,3 +128,29 @@ class WhatsAppChannel(Base, UUIDMixin, TimestampMixin):
 
     # Relationships
     organization = relationship("Organization", back_populates="channels")
+
+
+class InstagramChannel(Base, UUIDMixin, TimestampMixin):
+    __tablename__ = "instagram_channels"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        GUID,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    instagram_account_id: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    username: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    profile_picture_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    access_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    verify_token: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auto_reply_requests: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    connected_by: Mapped[uuid.UUID | None] = mapped_column(
+        GUID, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
+
+    # Relationships
+    organization = relationship("Organization", back_populates="instagram_channels")

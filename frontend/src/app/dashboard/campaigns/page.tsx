@@ -54,9 +54,12 @@ export default function CampaignsPage() {
   const leadMap = useMemo(() => {
     const map = new Map<string, { name: string; phone: string }>();
     for (const l of leads ?? []) {
+      const contact =
+        l.whatsapp_phone ||
+        (l.instagram_username ? `@${l.instagram_username}` : "Lead");
       map.set(l.id, {
-        name: l.name || l.whatsapp_phone,
-        phone: l.whatsapp_phone,
+        name: l.name || contact,
+        phone: contact,
       });
     }
     return map;

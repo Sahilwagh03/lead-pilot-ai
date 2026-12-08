@@ -14,7 +14,7 @@ from app.schemas.tag import TagResponse
 class LeadBase(BaseModel):
     name: str | None = None
     email: str | None = None
-    whatsapp_phone: str
+    whatsapp_phone: str | None = None
     source: LeadSource = LeadSource.UNKNOWN
     current_status: LeadStatus = LeadStatus.NEW
     temperature: LeadTemperature = LeadTemperature.UNCLASSIFIED
@@ -33,6 +33,8 @@ class LeadUpdate(BaseModel):
 class LeadResponse(LeadBase):
     id: uuid.UUID
     whatsapp_contact_id: str | None = None
+    instagram_user_id: str | None = None
+    instagram_username: str | None = None
     first_contact_at: datetime
     last_contact_at: datetime
     last_customer_message_at: datetime | None = None

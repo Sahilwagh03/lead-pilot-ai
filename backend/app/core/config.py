@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     GOOGLE_REDIRECT_URI: str = "http://localhost:8000/api/v1/integrations/google/callback"
     FRONTEND_URL: str = "http://localhost:3000"
 
+    # Separate Instagram Unified Login OAuth & Messaging
+    INSTAGRAM_LOGIN_CONFIG_ID: str = ""
+    INSTAGRAM_REDIRECT_URI: str = "http://localhost:8000/api/v1/integrations/instagram/callback"
+    INSTAGRAM_VERIFY_TOKEN: str = "leadflow_ig_verify_2026"
+    INSTAGRAM_GRAPH_API_VERSION: str = "v25.0"
+
     # Business Defaults & Messaging Policies
     DEFAULT_TIMEZONE: str = "Asia/Kolkata"
     DEFAULT_LANGUAGE: str = "en"
@@ -96,6 +102,10 @@ class Settings(BaseSettings):
     @property
     def meta_base_url(self) -> str:
         return f"https://graph.facebook.com/{self.META_GRAPH_API_VERSION}"
+
+    @property
+    def instagram_graph_base_url(self) -> str:
+        return f"https://graph.instagram.com/{self.INSTAGRAM_GRAPH_API_VERSION}"
 
 
 settings = Settings()

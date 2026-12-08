@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/auth-context";
+import { InstagramConnectorCard } from "@/components/integrations/instagram-connector-card";
 import {
   useConnectGoogleMeet,
   useDisconnectGoogleMeet,
@@ -400,37 +401,41 @@ export default function SettingsPage() {
               </CardDescription>
             </CardHeader>
             <form onSubmit={handleChangePassword} className="space-y-4">
-              <CardContent className="space-y-4 max-w-md">
-                <div className="space-y-1.5">
-                  <Label>Current / Initial Password</Label>
-                  <Input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Enter current password"
-                    required
-                  />
+              <CardContent className="grid gap-6 md:grid-cols-2 items-start">
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Current / Initial Password</Label>
+                    <Input
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="Enter current password"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>New Password</Label>
+                    <Input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Create a strong password"
+                      required
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Confirm New Password</Label>
+                    <Input
+                      type="password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      required
+                    />
+                  </div>
                 </div>
-                <div className="space-y-1.5">
-                  <Label>New Password</Label>
-                  <Input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Create a strong password"
-                    required
-                  />
-                </div>
-                <PasswordChecklist password={newPassword} />
-                <div className="space-y-1.5">
-                  <Label>Confirm New Password</Label>
-                  <Input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Re-enter new password"
-                    required
-                  />
+                <div className="md:pt-5">
+                  <PasswordChecklist password={newPassword} />
                 </div>
               </CardContent>
               <CardFooter className="border-t pt-4 justify-end">
@@ -539,7 +544,7 @@ export default function SettingsPage() {
                     <Button
                       type="button"
                       variant="outline"
-                      className="bg-white text-zinc-900 hover:bg-zinc-100 border-zinc-300 shrink-0"
+                      className="text-zinc-900 dark:text-white shrink-0"
                       disabled={connectGoogle.isPending}
                       onClick={() => void connectGoogle.mutateAsync()}
                     >
@@ -762,19 +767,21 @@ export default function SettingsPage() {
                       ) so all tenant workspaces can sign in with Meta.
                     </p>
                   )}
-
-                  <div className="relative flex items-center pt-1">
-                    <div className="flex-grow border-t border-border" />
-                    <span className="mx-3 text-xs uppercase tracking-wider text-muted-foreground">
-                      or
-                    </span>
-                    <div className="flex-grow border-t border-border" />
-                  </div>
                 </div>
               )}
 
               {(showMetaForm || !metaStatus?.connected) && !loadingMeta && (
-                <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
+                <>
+                  {!metaStatus?.connected && (
+                    <div className="relative flex items-center py-1">
+                      <div className="flex-grow border-t border-border" />
+                      <span className="mx-3 text-xs uppercase tracking-wider text-muted-foreground">
+                        or
+                      </span>
+                      <div className="flex-grow border-t border-border" />
+                    </div>
+                  )}
+                  <div className="space-y-4 rounded-lg border bg-muted/20 p-4">
                   {metaStatus?.connected && (
                     <>
                       <div className="grid gap-2 sm:grid-cols-2 text-xs">
@@ -853,7 +860,11 @@ export default function SettingsPage() {
                     </>
                   )}
 
-                  <div className="space-y-3 pt-2 border-t">
+                  <div
+                    className={`space-y-3 ${
+                      metaStatus?.connected ? "pt-2 border-t" : ""
+                    }`}
+                  >
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div className="space-y-1.5 sm:col-span-2">
                         <Label className="text-xs">
@@ -997,9 +1008,13 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </div>
+                </>
               )}
             </CardContent>
           </Card>
+
+          {/* Separate Instagram Business Login Integration */}
+          <InstagramConnectorCard />
         </TabsContent>
       </Tabs>
 

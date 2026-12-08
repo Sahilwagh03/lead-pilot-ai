@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import async_session_factory
 from app.core.logging import logger
 from app.jobs.handlers import (
+    handle_instagram_message_job,
     handle_twilio_message_job,
     handle_whatsapp_message_job,
     handle_whatsapp_status_job,
@@ -78,6 +79,8 @@ class BackgroundWorker:
             try:
                 if job_type in [JobType.PROCESS_WHATSAPP_MESSAGE, "PROCESS_WHATSAPP_MESSAGE"]:
                     await handle_whatsapp_message_job(session, payload)
+                elif job_type in [JobType.PROCESS_INSTAGRAM_MESSAGE, "PROCESS_INSTAGRAM_MESSAGE"]:
+                    await handle_instagram_message_job(session, payload)
                 elif job_type in [
                     JobType.PROCESS_TWILIO_MESSAGE,
                     JobType.PROCESS_MESSAGE,

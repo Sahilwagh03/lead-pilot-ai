@@ -14,6 +14,7 @@ from app.models.base import GUID, TimestampMixin, UUIDMixin, utc_now
 class LeadSource(str, enum.Enum):
     META_AD = "META_AD"
     ORGANIC_WHATSAPP = "ORGANIC_WHATSAPP"
+    INSTAGRAM_DM = "INSTAGRAM_DM"
     REFERRAL = "REFERRAL"
     MANUAL = "MANUAL"
     UNKNOWN = "UNKNOWN"
@@ -47,8 +48,10 @@ class Lead(Base, UUIDMixin, TimestampMixin):
         nullable=True,
         index=True,
     )
-    whatsapp_phone: Mapped[str] = mapped_column(String(32), unique=True, index=True, nullable=False)
+    whatsapp_phone: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
     whatsapp_contact_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    instagram_user_id: Mapped[str | None] = mapped_column(String(64), unique=True, index=True, nullable=True)
+    instagram_username: Mapped[str | None] = mapped_column(String(255), nullable=True)
     name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
