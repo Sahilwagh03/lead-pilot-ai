@@ -7,6 +7,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.exceptions import AIError
 from app.core.logging import logger
 from app.models.base import utc_now
 from app.models.conversation import ConversationMode
@@ -31,6 +32,44 @@ from app.services.whatsapp.client import WhatsAppClient
 from app.services.whatsapp.policy import MessagingPolicyService
 from app.services.whatsapp.provider import WhatsAppProvider, get_whatsapp_provider
 from app.services.whatsapp.webhook_parser import WhatsAppWebhookParser
+
+
+def _is_final_attempt(payload: dict[str, Any]) -> bool:
+    """True on the job's last retry (the worker injects _attempt / _max_attempts)."""
+    attempt = payload.get("_attempt")
+    max_attempts = payload.get("_max_attempts")
+    return attempt is not None and max_attempts is not None and attempt >= max_attempts
+
+
+async def _has_outbound_reply(session: AsyncSession, inbound_message_id: str) -> bool:
+    """Whether we already sent a reply (AI or system) to this inbound message.
+
+    Inbound messages are committed as soon as they arrive so leads show up instantly;
+    a retried job uses this to resume at the reply step instead of skipping, and to
+    never reply twice.
+    """
+    row = await session.execute(
+        select(Message.id)
+        .where(
+            Message.reply_to_message_id == inbound_message_id,
+            Message.direction == MessageDirection.OUTBOUND,
+        )
+        .limit(1)
+    )
+    return row.first() is not None
+
+
+async def _conversation_has_outbound(session: AsyncSession, conversation_id: uuid.UUID) -> bool:
+    """Whether the business has ever replied in this conversation."""
+    row = await session.execute(
+        select(Message.id)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.direction == MessageDirection.OUTBOUND,
+        )
+        .limit(1)
+    )
+    return row.first() is not None
 
 
 async def handle_whatsapp_message_job(
@@ -107,46 +146,57 @@ async def handle_whatsapp_message_job(
         if conv.organization_id is None or channel is not None:
             conv.organization_id = resolved_org_id
 
-        # 3. Attribution capture if referral present
-        if msg.referral:
-            await camp_repo.create_attribution(
-                lead_id=lead.id,
-                conversation_id=conv.id,
-                referral_data=msg.referral,
-            )
-
-        # 4. Calculate Customer Service Window
-        is_ctwa = bool(msg.referral)
-        window_expiry = MessagingPolicyService.calculate_window_expiry(
-            message_time=msg.timestamp,
-            is_click_to_whatsapp=is_ctwa,
-        )
-        conv.customer_service_window_expires_at = window_expiry
-        conv.last_customer_message_at = msg.timestamp
-        conv.last_message_at = msg.timestamp
-        lead.last_customer_message_at = msg.timestamp
-        lead.last_contact_at = msg.timestamp
-
-        # 5. Persist Incoming Message (Check duplicate wamid)
+        # 3. Duplicate / retry check (by wamid)
         existing_msg = await msg_repo.get_by_whatsapp_id(msg.message_id)
         if existing_msg:
-            logger.info("Message %s already persisted. Skipping duplicate.", msg.message_id)
-            continue
+            if msg.is_echo or existing_msg.sender_type != SenderType.CUSTOMER:
+                continue
+            if await _has_outbound_reply(session, msg.message_id):
+                logger.info("Message %s already answered. Skipping duplicate.", msg.message_id)
+                continue
+            # Saved on an earlier attempt, but the reply failed (e.g. Gemini outage):
+            # resume at the reply step without re-recording the message.
+            logger.info("Message %s saved but unanswered; resuming AI reply.", msg.message_id)
+        else:
+            # 4. Attribution capture if referral present
+            if msg.referral:
+                await camp_repo.create_attribution(
+                    lead_id=lead.id,
+                    conversation_id=conv.id,
+                    referral_data=msg.referral,
+                )
 
-        sender_type = SenderType.BUSINESS_APP if msg.is_echo else SenderType.CUSTOMER
-        await msg_repo.create_message(
-            conversation_id=conv.id,
-            direction=MessageDirection.INBOUND,
-            sender_type=sender_type,
-            message_type=msg.message_type,
-            content=msg.content,
-            whatsapp_message_id=msg.message_id,
-            media_metadata=msg.media_metadata,
-            delivery_status=DeliveryStatus.DELIVERED,
-            reply_to_message_id=msg.reply_to_message_id,
-            received_at=msg.timestamp,
-            organization_id=resolved_org_id,
-        )
+            # 5. Calculate Customer Service Window
+            is_ctwa = bool(msg.referral)
+            window_expiry = MessagingPolicyService.calculate_window_expiry(
+                message_time=msg.timestamp,
+                is_click_to_whatsapp=is_ctwa,
+            )
+            conv.customer_service_window_expires_at = window_expiry
+            conv.last_customer_message_at = msg.timestamp
+            conv.last_message_at = msg.timestamp
+            lead.last_customer_message_at = msg.timestamp
+            lead.last_contact_at = msg.timestamp
+
+            # 6. Persist Incoming Message
+            sender_type = SenderType.BUSINESS_APP if msg.is_echo else SenderType.CUSTOMER
+            await msg_repo.create_message(
+                conversation_id=conv.id,
+                direction=MessageDirection.INBOUND,
+                sender_type=sender_type,
+                message_type=msg.message_type,
+                content=msg.content,
+                whatsapp_message_id=msg.message_id,
+                media_metadata=msg.media_metadata,
+                delivery_status=DeliveryStatus.DELIVERED,
+                reply_to_message_id=msg.reply_to_message_id,
+                received_at=msg.timestamp,
+                organization_id=resolved_org_id,
+            )
+
+            # Commit now so the lead and message show up in the dashboard immediately,
+            # before the (possibly slow or retried) AI reply below.
+            await session.commit()
 
         # 6. Coexistence check: If message is an echo from the WhatsApp Business App
         if msg.is_echo:
@@ -223,6 +273,7 @@ async def handle_whatsapp_message_job(
                     )
                     outbound_wamid = (outbound_res.get("messages") or [{}])[0].get("id")
                     conv.last_message_at = utc_now()
+                    lead.last_agent_message_at = conv.last_message_at  # marks the lead as answered
                     await msg_repo.create_message(
                         conversation_id=conv.id,
                         direction=MessageDirection.OUTBOUND,
@@ -231,6 +282,7 @@ async def handle_whatsapp_message_job(
                         content=handoff_reply,
                         whatsapp_message_id=outbound_wamid,
                         delivery_status=DeliveryStatus.SENT,
+                        reply_to_message_id=msg.message_id,
                         sent_at=utc_now(),
                     )
                     await session.commit()
@@ -269,6 +321,17 @@ async def handle_whatsapp_message_job(
                         allowed_tags=allowed_tag_names,
                     )
                     logger.info("Executed v2 Business Playbook Context Engine (version %s)", playbook_version.version_number)
+            except AIError:
+                # Gemini itself failed: v1 would hit the same outage and reply without the
+                # playbook, so let the outer handler retry or park the message instead.
+                if not _is_final_attempt(payload):
+                    raise
+                logger.error(
+                    "Gemini unavailable on final attempt; saving WhatsApp message %s for a human without an AI reply.",
+                    msg.message_id,
+                )
+                await session.commit()
+                continue
             except Exception as exc:
                 logger.error("v2 Context Engine failed: %s. Falling back to v1.", exc)
                 analysis = None
@@ -276,12 +339,22 @@ async def handle_whatsapp_message_job(
         if not analysis:
             context = await context_service.build_context(lead, conv.id)
             knowledge_entries = await know_repo.get_active_entries()
-            analysis, metrics = await ai.generate_reply_and_analysis(
-                context=context,
-                latest_message=msg.content or "",
-                knowledge_entries=knowledge_entries,
-                allowed_tags=allowed_tag_names,
-            )
+            try:
+                analysis, metrics = await ai.generate_reply_and_analysis(
+                    context=context,
+                    latest_message=msg.content or "",
+                    knowledge_entries=knowledge_entries,
+                    allowed_tags=allowed_tag_names,
+                )
+            except AIError:
+                if not _is_final_attempt(payload):
+                    raise  # worker rolls back and retries with backoff
+                logger.error(
+                    "Gemini unavailable on final attempt; saving WhatsApp message %s for a human without an AI reply.",
+                    msg.message_id,
+                )
+                await session.commit()
+                continue
 
         # 9. CRITICAL RACE CONDITION GUARD:
         # Re-check conversation mode in fresh state right before sending outbound message
@@ -376,6 +449,7 @@ async def handle_whatsapp_message_job(
 
         # 13. Persist Outbound Message
         conv.last_message_at = utc_now()
+        lead.last_agent_message_at = conv.last_message_at  # marks the lead as answered
         await msg_repo.create_message(
             conversation_id=conv.id,
             direction=MessageDirection.OUTBOUND,
@@ -582,6 +656,7 @@ async def handle_twilio_message_job(
 
     # 11. Persist Outbound Message and Tracking
     conv.last_message_at = utc_now()
+    lead.last_agent_message_at = conv.last_message_at  # marks the lead as answered
     await msg_repo.create_message(
         conversation_id=conv.id,
         direction=MessageDirection.OUTBOUND,
@@ -681,33 +756,45 @@ async def handle_instagram_message_job(
     if conv.organization_id is None:
         conv.organization_id = resolved_org_id
 
-    now_ts = utc_now()
-    conv.customer_service_window_expires_at = now_ts + timedelta(hours=24)
-    conv.last_customer_message_at = now_ts
-    conv.last_message_at = now_ts
-    lead.last_customer_message_at = now_ts
-    lead.last_contact_at = now_ts
-
-    # 3. Duplicate check and persist inbound message
-    existing_msg = await msg_repo.get_by_whatsapp_id(mid)
-    if existing_msg:
-        logger.info("Instagram message %s already persisted. Skipping duplicate.", mid)
-        return
-
     attachments = msg_obj.get("attachments") or []
     content_text = text_body or ("[Instagram Media Attachment]" if attachments else "[Unsupported message]")
-    await msg_repo.create_message(
-        conversation_id=conv.id,
-        direction=MessageDirection.INBOUND,
-        sender_type=SenderType.CUSTOMER,
-        message_type=MessageType.TEXT if text_body else MessageType.IMAGE,
-        content=content_text,
-        whatsapp_message_id=mid,
-        media_metadata={"attachments": attachments} if attachments else None,
-        delivery_status=DeliveryStatus.DELIVERED,
-        received_at=now_ts,
-        organization_id=resolved_org_id,
-    )
+
+    # 3. Duplicate / retry check, then persist inbound message
+    existing_msg = await msg_repo.get_by_whatsapp_id(mid)
+    if existing_msg:
+        if await _has_outbound_reply(session, mid):
+            logger.info("Instagram message %s already answered. Skipping duplicate.", mid)
+            return
+        # Saved on an earlier attempt, but the reply failed: resume at the reply step.
+        logger.info("Instagram message %s saved but unanswered; resuming AI reply.", mid)
+    else:
+        now_ts = utc_now()
+        conv.customer_service_window_expires_at = now_ts + timedelta(hours=24)
+        conv.last_customer_message_at = now_ts
+        conv.last_message_at = now_ts
+        lead.last_customer_message_at = now_ts
+        lead.last_contact_at = now_ts
+
+        await msg_repo.create_message(
+            conversation_id=conv.id,
+            direction=MessageDirection.INBOUND,
+            sender_type=SenderType.CUSTOMER,
+            message_type=MessageType.TEXT if text_body else MessageType.IMAGE,
+            content=content_text,
+            whatsapp_message_id=mid,
+            media_metadata={"attachments": attachments} if attachments else None,
+            delivery_status=DeliveryStatus.DELIVERED,
+            received_at=now_ts,
+            organization_id=resolved_org_id,
+        )
+
+    # "Message Request" = the business has never replied in this thread. Checked from
+    # stored messages, so it stays correct when a retried job resumes here.
+    is_message_request = is_new_conv or not await _conversation_has_outbound(session, conv.id)
+
+    # Commit now so the lead and message show up in the dashboard immediately,
+    # before the (possibly slow or retried) AI reply below.
+    await session.commit()
 
     # 4. Guard checks (mode, global AI, auto_reply_requests)
     if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
@@ -716,14 +803,14 @@ async def handle_instagram_message_job(
     if not settings.AI_ENABLED:
         await session.commit()
         return
-    if is_new_conv and not channel.auto_reply_requests:
+    if is_message_request and not channel.auto_reply_requests:
         logger.info("Instagram auto_reply_requests disabled for org %s; saved without auto-reply.", resolved_org_id)
         await session.commit()
         return
 
     # 5. Execute v2 Business Playbook Context Engine (or v1 fallback)
-    all_tags = await tag_repo.get_all_tags()
-    allowed_tag_names = [t.name for t in all_tags]
+    active_tags = await tag_repo.list_active_tags()
+    allowed_tag_names = [t.name for t in active_tags]
     analysis = None
     metrics: dict[str, Any] = {}
 
@@ -746,6 +833,17 @@ async def handle_instagram_message_job(
                     playbook_version=playbook_version,
                     allowed_tags=allowed_tag_names,
                 )
+        except AIError:
+            # Gemini itself failed: retry the job (or park the message on the last try)
+            # instead of answering without the playbook.
+            if not _is_final_attempt(payload):
+                raise
+            logger.error(
+                "Gemini unavailable on final attempt; saving Instagram message %s for a human without an AI reply.",
+                mid,
+            )
+            await session.commit()
+            return
         except Exception as exc:
             logger.error("Instagram v2 Context Engine failed: %s. Falling back to v1.", exc)
             analysis = None
@@ -753,12 +851,22 @@ async def handle_instagram_message_job(
     if not analysis:
         context = await context_service.build_context(lead, conv.id)
         knowledge_entries = await know_repo.get_active_entries()
-        analysis, metrics = await ai.generate_reply_and_analysis(
-            context=context,
-            latest_message=content_text,
-            knowledge_entries=knowledge_entries,
-            allowed_tags=allowed_tag_names,
-        )
+        try:
+            analysis, metrics = await ai.generate_reply_and_analysis(
+                context=context,
+                latest_message=content_text,
+                knowledge_entries=knowledge_entries,
+                allowed_tags=allowed_tag_names,
+            )
+        except AIError:
+            if not _is_final_attempt(payload):
+                raise  # worker rolls back and retries with backoff
+            logger.error(
+                "Gemini unavailable on final attempt; saving Instagram message %s for a human without an AI reply.",
+                mid,
+            )
+            await session.commit()
+            return
 
     await session.refresh(conv)
     if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
@@ -828,6 +936,7 @@ async def handle_instagram_message_job(
     )
 
     conv.last_message_at = utc_now()
+    lead.last_agent_message_at = conv.last_message_at  # marks the lead as answered
     await msg_repo.create_message(
         conversation_id=conv.id,
         direction=MessageDirection.OUTBOUND,
@@ -841,10 +950,13 @@ async def handle_instagram_message_job(
         organization_id=resolved_org_id,
     )
 
-    if event_id:
+    # webhook_events rows are keyed by event_id = the "ig_msg_<mid>" event key,
+    # not by the row UUID in webhook_event_id.
+    event_key = payload.get("event_key")
+    if event_key:
         webhook_repo = WebhookRepository(session)
-        await webhook_repo.mark_processed(event_id, WebhookProcessingStatus.COMPLETED)
+        await webhook_repo.mark_processed(event_key, WebhookProcessingStatus.COMPLETED)
 
     await session.commit()
-    logger.info("Successfully processed Instagram message job for event %s", event_id)
+    logger.info("Successfully processed Instagram message job for event %s", event_key or event_id)
 

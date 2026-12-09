@@ -97,15 +97,21 @@ class GeminiAIClient:
             from google.genai import types
 
             client = self._get_client()
+            # Primary twice (overload spikes are often momentary), then the configured
+            # backup model. A retired model (404) skips straight to the next model.
             candidate_models = [self.model_name, self.model_name]
-            if self.model_name != "gemini-2.5-flash":
-                candidate_models.append("gemini-2.5-flash")
+            fallback_model = settings.GEMINI_FALLBACK_MODEL
+            if fallback_model and fallback_model != self.model_name:
+                candidate_models.append(fallback_model)
 
             response = None
             used_model = self.model_name
             last_exc: Exception | None = None
+            unavailable_models: set[str] = set()
 
             for idx, model_to_try in enumerate(candidate_models):
+                if model_to_try in unavailable_models:
+                    continue
                 try:
                     used_model = model_to_try
                     response = await asyncio.wait_for(
@@ -126,15 +132,10 @@ class GeminiAIClient:
                 except Exception as attempt_exc:
                     last_exc = attempt_exc
                     err_str = str(attempt_exc)
-                    is_transient = (
-                        "503" in err_str
-                        or "429" in err_str
-                        or "UNAVAILABLE" in err_str
-                        or "404" in err_str
-                        or isinstance(attempt_exc, (TimeoutError, asyncio.TimeoutError))
-                        or "timeout" in err_str.lower()
-                    )
-                    if is_transient and idx < len(candidate_models) - 1:
+                    if "404" in err_str or "NOT_FOUND" in err_str:
+                        # Retired/unknown model: retrying the same name is pointless.
+                        unavailable_models.add(model_to_try)
+                    if self._is_transient_error(attempt_exc) and idx < len(candidate_models) - 1:
                         logger.warning(
                             "Gemini call failed on %s (%s); retrying/falling back...",
                             model_to_try,
@@ -166,17 +167,9 @@ class GeminiAIClient:
         except Exception as exc:
             latency = time.time() - start_time
             logger.error("Gemini AI generation failed: %s", exc)
-            if "503" in str(exc) or "UNAVAILABLE" in str(exc) or "404" in str(exc) or isinstance(exc, (TimeoutError, asyncio.TimeoutError)) or "timeout" in str(exc).lower():
-                logger.warning("Using resilient automated fallback response due to temporary AI model availability: %s", exc)
-                fallback_result, metrics = self._generate_mock_response(
-                    latest_message=latest_message,
-                    allowed_tags=allowed_tags,
-                    start_time=start_time,
-                )
-                metrics["status"] = AIRunStatus.FAILED
-                metrics["error"] = str(exc)
-                return fallback_result, metrics
-
+            # Never answer with a canned reply here: a generic message sent mid-conversation
+            # (e.g. right after "5 pm") derails the customer. Raise instead, so the worker
+            # retries the job with backoff once Gemini recovers.
             metrics = {
                 "model": self.model_name,
                 "input_tokens": 0,
@@ -184,8 +177,23 @@ class GeminiAIClient:
                 "latency": latency,
                 "status": AIRunStatus.FAILED,
                 "error": str(exc),
+                "transient": self._is_transient_error(exc),
             }
-            raise AIError(f"Gemini API error: {exc}", details=metrics)
+            raise AIError(f"Gemini API error: {exc}", details=metrics) from exc
+
+    @staticmethod
+    def _is_transient_error(exc: Exception) -> bool:
+        """Overload, rate limit, retired model or timeout: worth retrying later or elsewhere."""
+        err_str = str(exc)
+        return (
+            "503" in err_str
+            or "429" in err_str
+            or "UNAVAILABLE" in err_str
+            or "RESOURCE_EXHAUSTED" in err_str
+            or "404" in err_str
+            or isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+            or "timeout" in err_str.lower()
+        )
 
     def _generate_mock_response(
         self,

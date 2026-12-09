@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -61,6 +61,11 @@ class KnowledgeSource(Base, UUIDMixin, TimestampMixin):
     )
     extracted_content: Mapped[str] = mapped_column(Text, default="", nullable=False)
     source_metadata: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    content_checksum: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    __table_args__ = (
+        Index("ix_knowledge_sources_org_checksum", "organization_id", "content_checksum"),
+    )
 
     # Relationships
     organization = relationship("Organization")

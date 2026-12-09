@@ -11,6 +11,7 @@ from app.models.business_playbook import (
     BusinessPlaybookVersion,
     PlaybookVersionStatus,
 )
+from app.models.copilot import CopilotSession, CopilotProposal, ProposalStatus  # noqa: F401
 from app.models.campaign import CampaignAttribution
 from app.models.conversation import (
     Conversation,

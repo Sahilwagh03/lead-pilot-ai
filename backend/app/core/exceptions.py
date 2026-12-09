@@ -83,6 +83,18 @@ class WhatsAppAPIError(AppException):
         )
 
 
+class ExternalServiceException(AppException):
+    """A third-party API (e.g. Instagram Graph API) failed or rejected the request."""
+
+    def __init__(self, message: str = "External service error", details: dict[str, Any] | None = None):
+        super().__init__(
+            message=message,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code="EXTERNAL_SERVICE_ERROR",
+            details=details,
+        )
+
+
 class AIError(AppException):
     def __init__(self, message: str = "AI generation failed", details: dict[str, Any] | None = None):
         super().__init__(

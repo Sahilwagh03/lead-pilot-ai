@@ -68,7 +68,13 @@ class BackgroundWorker:
 
             job_id = job.id
             job_type = job.job_type
-            payload = job.payload
+            # Attempt info lets handlers act differently on the last retry (e.g. keep the
+            # customer's message for a human instead of losing it to the dead-letter queue).
+            payload = {
+                **(job.payload or {}),
+                "_attempt": job.attempts,
+                "_max_attempts": job.max_attempts,
+            }
             await session.commit()
 
         logger.info("Claimed job %s [type=%s, attempt=%s]", job_id, job_type, job.attempts)

@@ -17,6 +17,7 @@ import {
   Video,
 } from "lucide-react";
 import { toast } from "sonner";
+import { WEBHOOK_URLS } from "@/constants";
 import { useAuth } from "@/context/auth-context";
 import { InstagramConnectorCard } from "@/components/integrations/instagram-connector-card";
 import {
@@ -516,6 +517,7 @@ export default function SettingsPage() {
                     type="button"
                     variant="outline"
                     size="sm"
+                    className="text-destructive hover:text-destructive"
                     disabled={disconnectGoogle.isPending}
                     onClick={() => void disconnectGoogle.mutateAsync()}
                   >
@@ -686,6 +688,7 @@ export default function SettingsPage() {
                         type="button"
                         variant="outline"
                         size="sm"
+                        className="text-destructive hover:text-destructive"
                         disabled={disconnectMeta.isPending}
                         onClick={() => void disconnectMeta.mutateAsync()}
                       >
@@ -789,7 +792,7 @@ export default function SettingsPage() {
                           <span className="text-muted-foreground truncate">
                             Webhook:{" "}
                             <span className="font-mono text-foreground">
-                              /api/webhooks/whatsapp
+                              /webhooks/whatsapp
                             </span>
                           </span>
                           <Button
@@ -798,8 +801,7 @@ export default function SettingsPage() {
                             size="icon"
                             className="h-6 w-6 shrink-0"
                             onClick={() => {
-                              const url = `${window.location.origin.replace(":3000", ":8000")}/api/webhooks/whatsapp`;
-                              void navigator.clipboard.writeText(url);
+                              void navigator.clipboard.writeText(WEBHOOK_URLS.WHATSAPP);
                               toast.success("Webhook URL copied");
                             }}
                           >

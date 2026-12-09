@@ -105,6 +105,9 @@ class PlaybookVersionResponse(BaseModel):
     content_hash: str | None = None
     created_at: datetime
     published_at: datetime | None = None
+    change_source: str | None = None
+    change_summary: str | None = None
+    parent_version_id: uuid.UUID | None = None
 
     model_config = ConfigDict(from_attributes=True)
 

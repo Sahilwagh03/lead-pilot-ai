@@ -103,6 +103,8 @@ async def get_lead(
         email=lead.email,
         whatsapp_phone=lead.whatsapp_phone,
         whatsapp_contact_id=lead.whatsapp_contact_id,
+        instagram_user_id=lead.instagram_user_id,
+        instagram_username=lead.instagram_username,
         source=lead.source,
         current_status=lead.current_status,
         temperature=lead.temperature,

@@ -23,7 +23,9 @@ class RuntimeContext(BaseModel):
     conversation_id: uuid.UUID
     lead_id: uuid.UUID
     lead_name: str
-    phone: str
+    # Instagram leads have no phone number; they are identified by username instead.
+    phone: str | None = None
+    instagram_username: str | None = None
     existing_tags: list[str] = Field(default_factory=list)
     qualification: dict[str, Any] = Field(default_factory=dict)
     conversation_summary: str | None = None
@@ -96,6 +98,7 @@ class RuntimeContextBuilder:
             lead_id=lead.id,
             lead_name=lead.name or "Customer",
             phone=lead.whatsapp_phone,
+            instagram_username=getattr(lead, "instagram_username", None),
             existing_tags=tag_names,
             qualification=qual_dict,
             conversation_summary=conversation_summary,
@@ -127,8 +130,15 @@ class RuntimeContextBuilder:
 
         now_str = datetime.now(ZoneInfo(settings.DEFAULT_TIMEZONE)).strftime("%Y-%m-%d %H:%M %Z (%A)")
 
+        if runtime_context.phone:
+            contact = f"Phone: {runtime_context.phone}"
+        elif runtime_context.instagram_username:
+            contact = f"Instagram: @{runtime_context.instagram_username}"
+        else:
+            contact = "Contact: unknown"
+
         return f"""Current Date/Time: {now_str}
-Current Customer: {runtime_context.lead_name} (Phone: {runtime_context.phone})
+Current Customer: {runtime_context.lead_name} ({contact})
 Existing Qualification State: {qual_json}
 Existing Tags: {runtime_context.existing_tags}
 {summary_block}{facts_block}

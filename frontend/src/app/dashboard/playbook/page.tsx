@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  AlertCircle,
   Bot,
   CheckCircle2,
   ExternalLink,
@@ -22,6 +23,9 @@ import {
   useValidatePlaybook,
 } from "@/hooks/use-playbook";
 import { useImportPortfolioDrive } from "@/hooks/use-onboarding";
+import { useCopilotDraftStatus } from "@/hooks/use-copilot";
+import { CopilotDrawer } from "@/components/copilot/copilot-drawer";
+import { LeadFlowLogo } from "@/components/brand/leadflow-logo";
 import type {
   BusinessPolicyItem,
   CommunicationConfig,
@@ -57,6 +61,9 @@ export default function PlaybookEditorPage() {
   const publishPlaybook = usePublishPlaybook();
   const rollbackPlaybook = useRollbackPlaybook();
   const importPortfolio = useImportPortfolioDrive();
+  const { data: draftStatus } = useCopilotDraftStatus();
+
+  const [copilotOpen, setCopilotOpen] = useState(false);
 
   const [portfolioItems, setPortfolioItems] = useState<PortfolioWorkItem[]>([]);
   const [driveUrlInput, setDriveUrlInput] = useState("");
@@ -262,6 +269,28 @@ export default function PlaybookEditorPage() {
           </Button>
         </div>
       </div>
+
+      {/* Draft banner — warns when a draft exists and blocks Copilot edits */}
+      {draftStatus?.has_draft && (
+        <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-800 dark:bg-amber-950/30">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="flex-1 text-sm">
+            <p className="font-medium text-amber-800 dark:text-amber-200">
+              Unpublished draft{draftStatus.change_source ? ` (${draftStatus.change_source})` : ""}
+            </p>
+            <p className="text-amber-700 dark:text-amber-300">
+              You have unpublished changes. The AI Copilot cannot apply new edits until you{" "}
+              <button
+                className="underline underline-offset-2 hover:no-underline"
+                onClick={() => void publishPlaybook.mutateAsync()}
+              >
+                publish
+              </button>{" "}
+              or discard this draft.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Full-Width Playbook Editor + Test AI Tab */}
       <Tabs defaultValue="identity" className="space-y-4">
@@ -1131,50 +1160,85 @@ export default function PlaybookEditorPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
-              {(versions ?? []).map((v) => (
-                <div
-                  key={v.id}
-                  className="flex items-center justify-between rounded-lg border p-3"
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm">
-                        Version {v.version_number}
-                      </span>
-                      <Badge
-                        variant={
-                          v.status === "PUBLISHED" ? "default" : "outline"
-                        }
-                      >
-                        {v.status}
-                      </Badge>
+              {(versions ?? []).map((v) => {
+                const sourceColors: Record<string, string> = {
+                  MANUAL: "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300",
+                  IMPORT: "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300",
+                  COPILOT: "bg-primary/10 text-primary",
+                  ROLLBACK: "bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300",
+                };
+                const src = (v as typeof v & { change_source?: string; change_summary?: string }).change_source;
+                const summary = (v as typeof v & { change_source?: string; change_summary?: string }).change_summary;
+                return (
+                  <div
+                    key={v.id}
+                    className="flex items-center justify-between rounded-lg border p-3"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-sm">
+                          Version {v.version_number}
+                        </span>
+                        <Badge
+                          variant={v.status === "PUBLISHED" ? "default" : "outline"}
+                        >
+                          {v.status}
+                        </Badge>
+                        {src && (
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-semibold ${sourceColors[src] ?? "bg-muted text-muted-foreground"}`}>
+                            {src}
+                          </span>
+                        )}
+                      </div>
+                      {summary && (
+                        <p className="text-xs text-muted-foreground">{summary}</p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        Created {formatDateTime(v.created_at)}
+                      </p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      Created {formatDateTime(v.created_at)}
-                    </p>
+                    {v.status !== "PUBLISHED" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={rollbackPlaybook.isPending}
+                        onClick={() => void rollbackPlaybook.mutateAsync(v.id)}
+                      >
+                        <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
+                        Restore
+                      </Button>
+                    )}
                   </div>
-                  {v.status !== "PUBLISHED" && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={rollbackPlaybook.isPending}
-                      onClick={() => void rollbackPlaybook.mutateAsync(v.id)}
-                    >
-                      <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" />
-                      Rollback
-                    </Button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
         </TabsContent>
-
         {/* Live AI Preview Chat */}
         <TabsContent value="test">
           <PreviewChatPanel />
         </TabsContent>
       </Tabs>
+
+      {/* Floating AI Copilot launcher */}
+      {!copilotOpen && (
+        <button
+          type="button"
+          onClick={() => setCopilotOpen(true)}
+          aria-label="Open AI Copilot"
+          title="AI Copilot"
+          className="bg-brand-gradient fixed bottom-6 right-6 z-40 flex size-11 items-center justify-center rounded-xl text-white shadow-md transition-transform duration-150 hover:-translate-y-0.5 active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background cursor-pointer"
+        >
+          <LeadFlowLogo variant="white" size={22} />
+        </button>
+      )}
+
+      {/* Copilot Drawer */}
+      <CopilotDrawer
+        open={copilotOpen}
+        onClose={() => setCopilotOpen(false)}
+        onApplied={() => setCopilotOpen(false)}
+      />
     </div>
   );
 }

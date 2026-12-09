@@ -19,6 +19,7 @@ import {
   downloadKnowledgeSourceMarkdown,
   useCreateKnowledgeEntry,
   useDeleteKnowledgeEntry,
+  useDeleteKnowledgeSource,
   useImportKnowledgeFile,
   useImportKnowledgeText,
   useImportKnowledgeWebsite,
@@ -95,6 +96,7 @@ export default function KnowledgeBasePage() {
   const importText = useImportKnowledgeText();
   const importWebsite = useImportKnowledgeWebsite();
   const importFile = useImportKnowledgeFile();
+  const deleteSource = useDeleteKnowledgeSource();
 
   // Entry create/edit dialog
   const [entryDialogOpen, setEntryDialogOpen] = useState(false);
@@ -238,6 +240,11 @@ export default function KnowledgeBasePage() {
     } catch {
       toast.error("Failed to download markdown");
     }
+  };
+
+  const handleDeleteSource = async (sourceId: string) => {
+    if (!confirm("Delete this knowledge source? Content already added to your playbook stays until you edit it.")) return;
+    await deleteSource.mutateAsync(sourceId);
   };
 
   return (
@@ -466,7 +473,7 @@ export default function KnowledgeBasePage() {
                       <TableHead>Type</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Imported</TableHead>
-                      <TableHead className="text-right">Markdown</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -484,27 +491,46 @@ export default function KnowledgeBasePage() {
                           <Badge variant="outline">{src.source_type}</Badge>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="secondary">
-                            {src.extraction_status}
-                          </Badge>
+                          <div className="space-y-0.5">
+                            <Badge variant={src.extraction_status === "FAILED" ? "destructive" : "secondary"}>
+                              {src.extraction_status}
+                            </Badge>
+                            {src.extraction_status === "FAILED" && (src.source_metadata as Record<string, string>)?.failure_reason && (
+                              <p className="text-xs text-destructive max-w-xs">
+                                {(src.source_metadata as Record<string, string>).failure_reason}
+                              </p>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {formatRelativeTime(src.created_at)}
                         </TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              handleDownloadMarkdown(
-                                src.id,
-                                src.original_filename || src.title
-                              )
-                            }
-                          >
-                            <Download className="mr-1.5 h-3.5 w-3.5" />
-                            .md
-                          </Button>
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() =>
+                                handleDownloadMarkdown(
+                                  src.id,
+                                  src.original_filename || src.title
+                                )
+                              }
+                            >
+                              <Download className="mr-1.5 h-3.5 w-3.5" />
+                              .md
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="text-destructive hover:text-destructive"
+                              onClick={() => handleDeleteSource(src.id)}
+                              disabled={deleteSource.isPending}
+                              title="Delete source"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}

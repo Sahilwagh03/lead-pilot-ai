@@ -130,9 +130,13 @@ export function useImportKnowledgeText() {
       );
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ["knowledge", "sources", activeOrgId] });
-      toast.success("Text knowledge imported");
+      if (data.duplicate) {
+        toast.info("Already imported — this content is identical to an existing source.");
+      } else {
+        toast.success("Text knowledge imported");
+      }
     },
     onError: (err) => {
       toast.error(extractApiErrorMessage(err));
@@ -159,9 +163,13 @@ export function useImportKnowledgeWebsite() {
       );
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ["knowledge", "sources", activeOrgId] });
-      toast.success("Website crawled and imported");
+      if (data.duplicate) {
+        toast.info("Already imported — this content is identical to an existing source.");
+      } else {
+        toast.success("Website crawled and imported");
+      }
     },
     onError: (err) => {
       toast.error(extractApiErrorMessage(err));
@@ -187,9 +195,13 @@ export function useImportKnowledgeFile() {
       );
       return data;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: ["knowledge", "sources", activeOrgId] });
-      toast.success("Document imported");
+      if (data.duplicate) {
+        toast.info("Already imported — this content is identical to an existing source.");
+      } else {
+        toast.success("Document imported");
+      }
     },
     onError: (err) => {
       toast.error(extractApiErrorMessage(err));
@@ -219,4 +231,25 @@ export async function downloadKnowledgeSourceMarkdown(
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(url);
+}
+
+export function useDeleteKnowledgeSource() {
+  const { activeOrgId } = useAuth();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (sourceId: string) => {
+      await apiClient.delete(
+        `/api/v1/knowledge/import/${sourceId}`,
+        { params: { organization_id: activeOrgId } }
+      );
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["knowledge", "sources", activeOrgId] });
+      toast.success("Knowledge source deleted. Content already in your playbook stays until you edit it.");
+    },
+    onError: (err) => {
+      toast.error(extractApiErrorMessage(err));
+    },
+  });
 }

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/axios";
-import { API_ENDPOINTS } from "@/constants";
+import { API_ENDPOINTS, API_ORIGIN, OAUTH_BROADCAST_CHANNEL } from "@/constants";
 import { useAuth } from "@/context/auth-context";
 import { extractApiErrorMessage } from "@/utils/formatters";
 import type { InstagramIntegrationStatus } from "@/types/api";
@@ -19,6 +19,21 @@ export function useInstagramStatus() {
       return data;
     },
   });
+}
+
+/** Cleanup for the in-flight Instagram login popup, so only one listener ever exists. */
+let stopActiveInstagramOAuth: (() => void) | null = null;
+const INSTAGRAM_OAUTH_TOAST_ID = "instagram-oauth-result";
+
+/** Origin of the OAuth redirect_uri in a Meta login URL; falls back to the API origin. */
+function getRedirectOrigin(authUrl: string): string {
+  try {
+    const redirectUri = new URL(authUrl).searchParams.get("redirect_uri");
+    if (redirectUri) return new URL(redirectUri).origin;
+  } catch {
+    // Malformed URL: fall through to the default.
+  }
+  return API_ORIGIN;
 }
 
 export function useConnectInstagramOAuth() {
@@ -48,20 +63,81 @@ export function useConnectInstagramOAuth() {
         return;
       }
 
-      const handleMessage = (event: MessageEvent) => {
-        if (event.data?.type === "INSTAGRAM_OAUTH") {
-          window.removeEventListener("message", handleMessage);
-          void queryClient.invalidateQueries({
-            queryKey: ["integrations", "instagram", activeOrgId],
+      // Two ways the result can arrive:
+      // 1. postMessage from the backend callback page, when window.opener survived.
+      // 2. BroadcastChannel from /oauth/complete, when Meta's business.facebook.com
+      //    hop (Cross-Origin-Opener-Policy) cut window.opener.
+      // The callback page runs on whatever host INSTAGRAM_REDIRECT_URI points at
+      // (e.g. an ngrok or API domain), which can differ from API_BASE_URL. Read it
+      // from the login URL itself so the origin check always matches.
+      const callbackOrigin = getRedirectOrigin(authUrl);
+
+      // A previous attempt that never finished (closed popup, "App not active")
+      // would still be listening and fire a second toast, so drop it first.
+      stopActiveInstagramOAuth?.();
+
+      let channel: BroadcastChannel | null = null;
+      let handled = false;
+
+      const cleanup = () => {
+        window.removeEventListener("message", handleMessage);
+        channel?.close();
+        channel = null;
+        window.clearTimeout(timeoutId);
+        if (stopActiveInstagramOAuth === cleanup) stopActiveInstagramOAuth = null;
+      };
+      stopActiveInstagramOAuth = cleanup;
+
+      const finish = (status: string, message?: string) => {
+        if (handled) return;
+        handled = true;
+        cleanup();
+        try {
+          popup.close();
+        } catch {
+          // Opener link already severed; the popup closes itself.
+        }
+        void queryClient.invalidateQueries({
+          queryKey: ["integrations", "instagram", activeOrgId],
+        });
+        // Fixed id: even if a result were delivered twice, sonner shows one toast.
+        if (status === "connected") {
+          toast.success(message || "Instagram account connected!", {
+            id: INSTAGRAM_OAUTH_TOAST_ID,
           });
-          if (event.data.status === "connected") {
-            toast.success(event.data.message || "Instagram account connected!");
-          } else {
-            toast.error(event.data.message || "Failed to connect Instagram.");
-          }
+        } else {
+          toast.error(message || "Failed to connect Instagram.", {
+            id: INSTAGRAM_OAUTH_TOAST_ID,
+          });
         }
       };
+
+      function handleMessage(event: MessageEvent) {
+        // Only trust results posted by our backend's callback page.
+        if (event.origin !== callbackOrigin) return;
+        if (event.data?.type === "INSTAGRAM_OAUTH") {
+          finish(event.data.status, event.data.message);
+        }
+      }
       window.addEventListener("message", handleMessage);
+
+      try {
+        channel = new BroadcastChannel(OAUTH_BROADCAST_CHANNEL);
+        channel.onmessage = (event: MessageEvent) => {
+          if (
+            event.data?.type === "OAUTH_RESULT" &&
+            event.data.provider === "instagram"
+          ) {
+            finish(event.data.status, event.data.message);
+          }
+        };
+      } catch {
+        channel = null;
+      }
+
+      // Stop listening if the user abandons the login.
+      // cleanup() only runs asynchronously (a later message or click), after this is set.
+      const timeoutId = window.setTimeout(cleanup, 15 * 60 * 1000);
     },
     onError: (err) => {
       toast.error(extractApiErrorMessage(err));

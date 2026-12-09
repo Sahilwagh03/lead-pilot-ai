@@ -60,12 +60,20 @@ class Settings(BaseSettings):
 
     # Google Gemini AI
     GEMINI_API_KEY: str = "mock_gemini_api_key"
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # Tried when GEMINI_MODEL is overloaded (503/429), retired (404) or times out.
+    # Use a different model from GEMINI_MODEL so both are unlikely to fail together.
+    GEMINI_FALLBACK_MODEL: str = "gemini-3.1-flash-lite"
     AI_ENABLED: bool = True
     AI_CONTEXT_ENGINE: str = "v1"  # "v1" (legacy DB rows) or "v2" (versioned business playbook)
     AI_MAX_HISTORY_MESSAGES: int = 20
     AI_MAX_OUTPUT_TOKENS: int = 500
     AI_TEMPERATURE: float = 0.2
+
+    # AI Copilot
+    COPILOT_ENABLED: bool = True
+    COPILOT_MODEL: str | None = None  # defaults to GEMINI_MODEL if None
+    COPILOT_PREVIEW_RATE_LIMIT: int = 20  # previews per hour per org
 
     # Google Calendar & Meet OAuth Integration
     GOOGLE_CLIENT_ID: str = ""

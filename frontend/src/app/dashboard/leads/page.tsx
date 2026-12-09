@@ -1,7 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Calendar, ExternalLink, Loader2, Phone, Search, Sparkles, Trash2, Video, XCircle } from "lucide-react";
+import { Calendar, ExternalLink, Loader2, Search, Sparkles, Trash2, Video, XCircle } from "lucide-react";
+import {
+  AwaitingReplyBadge,
+  LeadChannelBadge,
+  LeadContactHandle,
+  getLeadContactLabel,
+  isAwaitingReply,
+} from "@/components/leads/lead-channel";
 import {
   LEAD_STATUS_OPTIONS,
   LEAD_TEMPERATURE_OPTIONS,
@@ -81,7 +88,8 @@ export default function LeadsPipelinePage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Leads Pipeline</h1>
         <p className="text-sm text-muted-foreground">
-          Track AI-qualified WhatsApp leads, budgets, timelines, and scores.
+          Track AI-qualified WhatsApp and Instagram leads, budgets, timelines,
+          and scores.
         </p>
       </div>
 
@@ -91,7 +99,7 @@ export default function LeadsPipelinePage() {
           <Search className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
           <Input
             className="pl-8"
-            placeholder="Search name or phone..."
+            placeholder="Search name, phone or @username..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -156,7 +164,7 @@ export default function LeadsPipelinePage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Contact</TableHead>
-                  <TableHead>Phone</TableHead>
+                  <TableHead>Channel</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Temperature</TableHead>
                   <TableHead className="text-right">Score</TableHead>
@@ -171,21 +179,16 @@ export default function LeadsPipelinePage() {
                     className="cursor-pointer"
                     onClick={() => setSelectedLeadId(lead.id)}
                   >
-                    <TableCell className="font-medium">
-                      {lead.name || "Unknown Contact"}
+                    <TableCell>
+                      <div className="font-medium">
+                        {lead.name || "Unknown Contact"}
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        <LeadContactHandle lead={lead} />
+                      </div>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {lead.whatsapp_phone ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Phone className="h-3 w-3" />+{lead.whatsapp_phone}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-pink-500">
-                          {lead.instagram_username
-                            ? `@${lead.instagram_username}`
-                            : `IG ${lead.instagram_user_id?.slice(-6) ?? ""}`}
-                        </span>
-                      )}
+                    <TableCell>
+                      <LeadChannelBadge lead={lead} />
                     </TableCell>
                     <TableCell>
                       <Badge
@@ -208,7 +211,10 @@ export default function LeadsPipelinePage() {
                       {lead.lead_score}
                     </TableCell>
                     <TableCell className="text-right text-muted-foreground">
-                      {formatRelativeTime(lead.last_contact_at)}
+                      <div className="flex flex-col items-end gap-1">
+                        <span>{formatRelativeTime(lead.last_contact_at)}</span>
+                        {isAwaitingReply(lead) && <AwaitingReplyBadge />}
+                      </div>
                     </TableCell>
                     <TableCell
                       className="text-right"
@@ -222,13 +228,7 @@ export default function LeadsPipelinePage() {
                         onClick={() =>
                           setConfirmDeleteLead({
                             id: lead.id,
-                            label:
-                              lead.name ||
-                              (lead.whatsapp_phone
-                                ? `+${lead.whatsapp_phone}`
-                                : lead.instagram_username
-                                  ? `@${lead.instagram_username}`
-                                  : "Lead"),
+                            label: lead.name || getLeadContactLabel(lead),
                           })
                         }
                       >
@@ -251,13 +251,12 @@ export default function LeadsPipelinePage() {
         <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{leadDetail?.name || "Lead Details"}</DialogTitle>
-            <DialogDescription>
-              {leadDetail?.whatsapp_phone
-                ? `+${leadDetail.whatsapp_phone}`
-                : leadDetail?.instagram_username
-                  ? `@${leadDetail.instagram_username}`
-                  : "Instagram DM"}{" "}
-              • Score {leadDetail?.lead_score ?? 0}
+            <DialogDescription asChild>
+              <div className="flex flex-wrap items-center gap-2">
+                {leadDetail && <LeadChannelBadge lead={leadDetail} />}
+                {leadDetail && <LeadContactHandle lead={leadDetail} />}
+                <span>• Score {leadDetail?.lead_score ?? 0}</span>
+              </div>
             </DialogDescription>
           </DialogHeader>
 
@@ -462,7 +461,7 @@ export default function LeadsPipelinePage() {
               <span className="font-medium text-foreground">
                 {confirmDeleteLead?.label}
               </span>{" "}
-              and all associated WhatsApp messages, qualification data, and
+              and all associated messages, qualification data, and
               scheduled meetings? This action cannot be undone.
             </DialogDescription>
           </DialogHeader>

@@ -18,3 +18,10 @@ frontend/.env.local
 *.log
 .DS_Store
 Thumbs.db
+
+# Backend – local artifacts
+backend/uploads/
+backend/.venv/
+backend/__pycache__/
+backend/*.log
+backend/leadpilot_backend.egg-info/
