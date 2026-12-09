@@ -43,6 +43,11 @@ export function useLeads(filters: LeadsFilter = {}) {
       });
       return data;
     },
+    // Leads are saved the moment a WhatsApp/Instagram message arrives, so poll to
+    // surface new ones without a manual refresh (matches the Live Inbox cadence).
+    refetchInterval: 10000,
+    // Keep the current rows on screen while a refetch or new filter loads.
+    placeholderData: (previous) => previous,
   });
 }
 

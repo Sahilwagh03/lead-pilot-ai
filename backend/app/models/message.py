@@ -69,8 +69,9 @@ class Message(Base, UUIDMixin):
         nullable=True,
         index=True,
     )
+    # 512: Instagram message IDs are ~180 chars (see migration 013).
     whatsapp_message_id: Mapped[str | None] = mapped_column(
-        String(128),
+        String(512),
         unique=True,
         nullable=True,
         index=True,
@@ -98,7 +99,7 @@ class Message(Base, UUIDMixin):
         nullable=False,
         index=True,
     )
-    reply_to_message_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reply_to_message_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     sent_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),

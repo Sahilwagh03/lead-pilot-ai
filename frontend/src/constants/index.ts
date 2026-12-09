@@ -1,6 +1,19 @@
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 
+/**
+ * Origin of the backend API (scheme + host + port), e.g. "https://api.example.com".
+ * Used for URLs mounted at the API root (Meta webhooks) and to verify that popup
+ * postMessage events really came from our backend's OAuth callback pages.
+ */
+export const API_ORIGIN = new URL(API_BASE_URL).origin;
+
+/** Public webhook URLs to paste into the Meta App Dashboard (mounted at the API root). */
+export const WEBHOOK_URLS = {
+  WHATSAPP: `${API_ORIGIN}/webhooks/whatsapp`,
+  INSTAGRAM: `${API_ORIGIN}/webhooks/instagram`,
+} as const;
+
 export const APP_NAME = process.env.NEXT_PUBLIC_APP_NAME || "LeadFlow AI";
 
 export const STORAGE_KEYS = {
@@ -111,6 +124,17 @@ export const API_ENDPOINTS = {
     SCHEDULE: "/meetings",
     CANCEL: (id: string) => `/meetings/${id}/cancel`,
   },
+  COPILOT: {
+    SESSIONS: "/copilot/sessions",
+    SESSION: (id: string) => `/copilot/sessions/${id}`,
+    MESSAGES: (sessionId: string) => `/copilot/sessions/${sessionId}/messages`,
+    PREVIEW: (proposalId: string) => `/copilot/proposals/${proposalId}/preview`,
+    APPLY: (proposalId: string) => `/copilot/proposals/${proposalId}/apply`,
+    DISCARD: (proposalId: string) => `/copilot/proposals/${proposalId}/discard`,
+    UNDO: "/copilot/undo",
+    DRAFT_STATUS: "/copilot/playbook/draft/status",
+    VERSION_DIFF: (versionId: string) => `/copilot/playbook/versions/${versionId}/diff`,
+  },
 } as const;
 
 export const QUERY_KEYS = {
@@ -166,3 +190,10 @@ export const ORGANIZATION_ROLE_OPTIONS = [
   "MANAGER",
   "AGENT",
 ] as const;
+
+/**
+ * Same-origin channel the OAuth completion page uses to tell the dashboard a popup
+ * login finished. Needed when the provider's Cross-Origin-Opener-Policy (e.g.
+ * business.facebook.com) severs window.opener, so postMessage can't reach us.
+ */
+export const OAUTH_BROADCAST_CHANNEL = "leadpilot-oauth";

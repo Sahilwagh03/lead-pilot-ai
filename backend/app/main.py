@@ -21,6 +21,7 @@ from app.api.v1.meetings import meetings_router
 from app.api.v1.meta_integrations import meta_integrations_router
 from app.api.v1.organizations import router as organizations_router
 from app.api.v1.playbook import router as playbook_router
+from app.api.v1.copilot import router as copilot_router
 from app.api.v1.rbac import router as rbac_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.tags import router as tags_router
@@ -84,6 +85,7 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(organizations_router, prefix="/api/v1")
 app.include_router(rbac_router, prefix="/api/v1")
 app.include_router(playbook_router, prefix="/api/v1")
+app.include_router(copilot_router, prefix="/api/v1")
 app.include_router(knowledge_import_router, prefix="/api/v1")
 app.include_router(agent_setup_router, prefix="/api/v1")
 app.include_router(leads_router, prefix="/api/v1")

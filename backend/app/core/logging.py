@@ -5,7 +5,15 @@ import re
 import sys
 
 SENSITIVE_PATTERNS = [
-    (re.compile(r"(access_token=)[\w\.-]+", re.IGNORECASE), r"\1[REDACTED]"),
+    # URL query credentials: redact the whole value up to the next "&", so app tokens
+    # like "APP_ID%7CAPP_SECRET" (app_id|app_secret) are hidden entirely, not just the id.
+    (
+        re.compile(
+            r"(\b(?:access_token|input_token|fb_exchange_token|client_secret|code)=)[^&\s\"']+",
+            re.IGNORECASE,
+        ),
+        r"\1[REDACTED]",
+    ),
     (re.compile(r"(password[\"':\s=]+)[\w@#$%^&*!]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"(secret[\"':\s=]+)[\w\.-]+", re.IGNORECASE), r"\1[REDACTED]"),
     (re.compile(r"(verify_token[\"':\s=]+)[\w\.-]+", re.IGNORECASE), r"\1[REDACTED]"),

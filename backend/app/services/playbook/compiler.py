@@ -13,6 +13,9 @@ class PromptCompilerService:
     # In-memory compile cache: content_hash -> compiled_prompt_str
     _cache: dict[str, str] = {}
 
+    ADDITIONAL_KNOWLEDGE_TRUNCATION_CHARS_STRUCTURED = 3000
+    ADDITIONAL_KNOWLEDGE_TRUNCATION_CHARS_FLAT = 6000
+
     @classmethod
     def compile_system_prompt(
         cls,
@@ -109,6 +112,9 @@ class PromptCompilerService:
 
         # Additional Knowledge (escaped as untrusted text, capped for fast WhatsApp latency)
         raw_text = (playbook_version.additional_knowledge or "").strip()
+        # Strip source-marker HTML comments before sending to the AI
+        import re as _re
+        raw_text = _re.sub(r"<!-- /?source:[^>]+ -->", "", raw_text).strip()
         # If structured services & FAQs are already extracted, avoid dumping 50k+ chars of raw website .md
         has_structured = bool(playbook_version.services_and_pricing) or bool(playbook_version.business_policies)
         max_knowledge_chars = 3000 if has_structured else 6000

@@ -1,7 +1,10 @@
 """Separate Instagram Business Login OAuth & Channel Integration API."""
 
+import json
 import uuid
+from html import escape as html_escape
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import HTMLResponse
@@ -88,19 +91,31 @@ async def instagram_oauth_callback(
             logger.exception("Instagram OAuth callback failed: %s", exc)
             message = str(exc)
 
+    # Meta Unified Login can route through business.facebook.com, whose
+    # Cross-Origin-Opener-Policy cuts window.opener. In that case hand off to the
+    # frontend's /oauth/complete page, which notifies the dashboard over a
+    # same-origin BroadcastChannel and closes the popup.
+    complete_url = f"{frontend_base}/oauth/complete?" + urlencode(
+        {"provider": "instagram", "status": status_flag, "message": message}
+    )
+    # Escape "<" so an error message can't close the <script> tag early.
+    payload = json.dumps(
+        {"type": "INSTAGRAM_OAUTH", "status": status_flag, "message": message}
+    ).replace("<", "\\u003c")
+
     html = f"""<!DOCTYPE html>
 <html>
-<head><title>Instagram Connected</title></head>
+<head><title>Instagram</title></head>
 <body style="font-family: system-ui, sans-serif; padding: 32px; text-align: center;">
-  <h3>{message}</h3>
+  <h3>{html_escape(message)}</h3>
   <p>You can close this window.</p>
   <script>
     (function() {{
-      if (window.opener) {{
-        window.opener.postMessage({{ type: "INSTAGRAM_OAUTH", status: "{status_flag}", message: {message!r} }}, "{frontend_base}");
-        setTimeout(() => window.close(), 700);
+      if (window.opener && !window.opener.closed) {{
+        window.opener.postMessage({payload}, {json.dumps(frontend_base)});
+        setTimeout(function() {{ window.close(); }}, 700);
       }} else {{
-        window.location.href = "{frontend_base}/dashboard/settings?instagram={status_flag}";
+        window.location.replace({json.dumps(complete_url)});
       }}
     }})();
   </script>

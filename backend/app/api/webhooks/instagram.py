@@ -1,6 +1,5 @@
 """Official Meta Instagram Business Messaging Webhook Endpoints."""
 
-import hashlib
 import json
 from typing import Any
 
@@ -88,16 +87,16 @@ async def receive_instagram_webhook(
             if not mid or not sender_id or sender_id == ig_account_id:
                 continue
 
+            # record_event is idempotent: Meta retries deliveries, so a repeat mid is skipped.
             event_key = f"ig_msg_{mid}"
-            existing = await webhook_repo.get_by_event_key(event_key)
-            if existing:
+            event, is_new = await webhook_repo.record_event(
+                event_id=event_key,
+                event_type="instagram_message",
+                payload=payload,
+            )
+            if not is_new:
                 continue
 
-            event = await webhook_repo.create_event(
-                event_key=event_key,
-                payload_hash=hashlib.sha256(raw_body).hexdigest(),
-                raw_payload=payload,
-            )
             await job_repo.create_job(
                 job_type="PROCESS_INSTAGRAM_MESSAGE",
                 payload={

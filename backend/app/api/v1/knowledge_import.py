@@ -1,5 +1,6 @@
 """Knowledge import REST APIs for text, documents, and website URLs."""
 
+import hashlib
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db_session
 from app.core.exceptions import NotFoundException
 from app.dependencies.auth import require_authenticated
+from app.models.audit_log import AuditLog
 from app.models.knowledge_source import (
     KnowledgeExtractionStatus,
     KnowledgeSource,
@@ -23,13 +25,34 @@ from app.schemas.knowledge_import import (
     WebsiteImportRequest,
 )
 from app.services.ai.onboarding_assistant import OnboardingAssistantService
-from app.services.knowledge.document_import import DocumentImportService
+from app.services.knowledge.document_import import DocumentImportService, _sha256
 from app.services.knowledge.drive_import import DriveImportService
 from app.services.knowledge.website_import import WebsiteImportService
 from app.services.playbook.service import PlaybookService
 from app.api.v1.playbook import _resolve_authorized_org_id
 
 router = APIRouter(prefix="/knowledge/import", tags=["Knowledge Imports"])
+
+
+async def _find_duplicate(
+    session: AsyncSession,
+    organization_id: uuid.UUID,
+    checksum: str,
+) -> KnowledgeSource | None:
+    """Return existing source with same checksum for the org, or None."""
+    result = await session.execute(
+        select(KnowledgeSource).where(
+            KnowledgeSource.organization_id == organization_id,
+            KnowledgeSource.content_checksum == checksum,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
+def _source_to_response(source: KnowledgeSource, duplicate: bool = False) -> KnowledgeSourceResponse:
+    r = KnowledgeSourceResponse.model_validate(source)
+    r.duplicate = duplicate
+    return r
 
 
 @router.post("/text", response_model=KnowledgeSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -41,8 +64,14 @@ async def import_text(
 ) -> KnowledgeSourceResponse:
     """Import raw text or Markdown company knowledge into the organization's library."""
     target_org_id = await _resolve_authorized_org_id(
-        organization_id, current_user, session, [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER]
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
     )
+
+    checksum = _sha256(payload.content)
+    existing = await _find_duplicate(session, target_org_id, checksum)
+    if existing:
+        return _source_to_response(existing, duplicate=True)
 
     source = KnowledgeSource(
         organization_id=target_org_id,
@@ -50,12 +79,13 @@ async def import_text(
         title=payload.title,
         extracted_content=payload.content,
         extraction_status=KnowledgeExtractionStatus.EXTRACTED,
+        content_checksum=checksum,
         source_metadata={"character_count": len(payload.content), "imported_by": str(current_user.id)},
     )
     session.add(source)
     await session.commit()
     await session.refresh(source)
-    return KnowledgeSourceResponse.model_validate(source)
+    return _source_to_response(source)
 
 
 @router.post("/website", response_model=KnowledgeSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -65,12 +95,13 @@ async def import_website(
     current_user: User = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> KnowledgeSourceResponse:
-    """Crawl a public business website, compile a .md file, and extract structured Services, FAQs & Policies into the Playbook."""
+    """Crawl a public business website, compile Markdown, and extract structured data into the Playbook."""
     target_org_id = await _resolve_authorized_org_id(
-        organization_id, current_user, session, [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER]
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
     )
 
-    root_title, compiled_md, crawled_pages, saved_path, md_filename = (
+    root_title, compiled_md, crawled_pages, content_checksum = (
         await WebsiteImportService.crawl_and_compile_markdown(
             url=payload.url,
             organization_id=target_org_id,
@@ -78,9 +109,14 @@ async def import_website(
             max_depth=payload.max_depth,
         )
     )
+
+    existing = await _find_duplicate(session, target_org_id, content_checksum)
+    if existing:
+        return _source_to_response(existing, duplicate=True)
+
     source_title = payload.title or root_title or "Website Import"
 
-    playbook_sync: dict[str, object] = {"status": "skipped"}
+    playbook_sync: dict = {"status": "skipped"}
     extraction_notes: list[str] = []
 
     if payload.auto_populate_playbook:
@@ -103,11 +139,11 @@ async def import_website(
         source_type=KnowledgeSourceType.WEBSITE,
         title=source_title[:255],
         source_url=payload.url,
-        file_reference=saved_path,
-        original_filename=md_filename,
+        original_filename=None,
         mime_type="text/markdown",
         extracted_content=compiled_md,
         extraction_status=KnowledgeExtractionStatus.EXTRACTED,
+        content_checksum=content_checksum,
         source_metadata={
             "character_count": len(compiled_md),
             "pages_count": len(crawled_pages),
@@ -115,7 +151,6 @@ async def import_website(
                 {"url": p.url, "title": p.title, "chars": len(p.markdown)}
                 for p in crawled_pages
             ],
-            "markdown_filename": md_filename,
             "playbook_sync": playbook_sync,
             "extraction_notes": extraction_notes,
             "imported_by": str(current_user.id),
@@ -124,7 +159,7 @@ async def import_website(
     session.add(source)
     await session.commit()
     await session.refresh(source)
-    return KnowledgeSourceResponse.model_validate(source)
+    return _source_to_response(source)
 
 
 @router.post("/{source_id}/populate-playbook", response_model=KnowledgeSourceResponse)
@@ -134,9 +169,10 @@ async def populate_playbook_from_source(
     current_user: User = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> KnowledgeSourceResponse:
-    """Extract structured Services, FAQs, Policies & Company Profile from an imported knowledge source into the Playbook draft."""
+    """Extract structured data from an imported knowledge source into the Playbook draft."""
     target_org_id = await _resolve_authorized_org_id(
-        organization_id, current_user, session, [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER]
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
     )
     source = (
         await session.execute(
@@ -169,7 +205,7 @@ async def populate_playbook_from_source(
     source.source_metadata = updated_meta
     await session.commit()
     await session.refresh(source)
-    return KnowledgeSourceResponse.model_validate(source)
+    return _source_to_response(source)
 
 
 @router.post("/portfolio", response_model=KnowledgeSourceResponse, status_code=status.HTTP_201_CREATED)
@@ -179,9 +215,10 @@ async def import_portfolio_link(
     current_user: User = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> KnowledgeSourceResponse:
-    """Process a Google Drive or portfolio link, extract its contents, and add it to Playbook portfolio_items."""
+    """Process a Google Drive or portfolio link and add it to Playbook portfolio_items."""
     target_org_id = await _resolve_authorized_org_id(
-        organization_id, current_user, session, [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER]
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
     )
 
     work_item, compiled_md, drive_meta = await DriveImportService.process_portfolio_link(
@@ -191,10 +228,14 @@ async def import_portfolio_link(
         notes=payload.notes,
     )
 
-    playbook_sync: dict[str, object] = {"status": "skipped"}
+    checksum = hashlib.sha256(compiled_md.encode("utf-8")).hexdigest()
+    existing = await _find_duplicate(session, target_org_id, checksum)
+    if existing:
+        return _source_to_response(existing, duplicate=True)
+
+    playbook_sync: dict = {"status": "skipped"}
     if payload.auto_populate_playbook:
         from app.schemas.playbook import PlaybookDraftUpdate
-
         pb_service = PlaybookService(session)
         _, playbook_sync = await pb_service.merge_extracted_into_draft(
             organization_id=target_org_id,
@@ -210,6 +251,7 @@ async def import_portfolio_link(
         mime_type="text/markdown",
         extracted_content=compiled_md,
         extraction_status=KnowledgeExtractionStatus.EXTRACTED,
+        content_checksum=checksum,
         source_metadata={
             **drive_meta,
             "portfolio_item": work_item.model_dump(),
@@ -220,7 +262,7 @@ async def import_portfolio_link(
     session.add(source)
     await session.commit()
     await session.refresh(source)
-    return KnowledgeSourceResponse.model_validate(source)
+    return _source_to_response(source)
 
 
 @router.get("/sources", response_model=list[KnowledgeSourceResponse])
@@ -229,17 +271,17 @@ async def list_knowledge_sources(
     current_user: User = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> list[KnowledgeSourceResponse]:
-    """List imported knowledge sources (websites, files, notes) for the organization."""
+    """List imported knowledge sources for the organization."""
     target_org_id = await _resolve_authorized_org_id(organization_id, current_user, session)
     sources = (
         await session.execute(
             select(KnowledgeSource)
             .where(KnowledgeSource.organization_id == target_org_id)
             .order_by(desc(KnowledgeSource.created_at))
-            .limit(30)
+            .limit(50)
         )
     ).scalars().all()
-    return [KnowledgeSourceResponse.model_validate(s) for s in sources]
+    return [_source_to_response(s) for s in sources]
 
 
 @router.get("/{source_id}/markdown")
@@ -249,7 +291,7 @@ async def download_knowledge_markdown(
     current_user: User = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
-    """Download the generated Markdown (.md) file for a knowledge source."""
+    """Download the extracted content as a Markdown (.md) file."""
     target_org_id = await _resolve_authorized_org_id(organization_id, current_user, session)
     source = (
         await session.execute(
@@ -262,9 +304,10 @@ async def download_knowledge_markdown(
     if not source:
         raise NotFoundException("Knowledge source not found")
 
-    filename = source.original_filename or "website-knowledge.md"
-    if not filename.endswith(".md"):
-        filename = f"{filename}.md"
+    base_name = source.original_filename or source.title or "knowledge"
+    import re
+    safe_name = re.sub(r"[^\w\-.]", "-", base_name)
+    filename = safe_name if safe_name.endswith(".md") else f"{safe_name}.md"
 
     return Response(
         content=source.extracted_content,
@@ -282,26 +325,81 @@ async def import_file(
 ) -> KnowledgeSourceResponse:
     """Upload and extract knowledge from PDF, DOCX, TXT, or Markdown documents."""
     target_org_id = await _resolve_authorized_org_id(
-        organization_id, current_user, session, [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER]
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
     )
 
-    stored_path, extracted_text, original_filename, file_size = await DocumentImportService.process_uploaded_file(
-        organization_id=target_org_id,
-        file=file,
+    content_checksum, extracted_text, original_filename, file_size = (
+        await DocumentImportService.process_uploaded_file(
+            organization_id=target_org_id,
+            file=file,
+        )
     )
+
+    existing = await _find_duplicate(session, target_org_id, content_checksum)
+    if existing:
+        return _source_to_response(existing, duplicate=True)
+
+    import os
+    ext = os.path.splitext(original_filename)[1].lower()
+    if ext == ".pdf":
+        src_type = KnowledgeSourceType.PDF
+    elif ext == ".docx":
+        src_type = KnowledgeSourceType.DOCX
+    else:
+        src_type = KnowledgeSourceType.TEXT
 
     source = KnowledgeSource(
         organization_id=target_org_id,
-        source_type=KnowledgeSourceType.PDF if original_filename.lower().endswith(".pdf") else KnowledgeSourceType.TEXT,
+        source_type=src_type,
         title=original_filename,
-        file_reference=stored_path,
         original_filename=original_filename,
         mime_type=file.content_type,
         extracted_content=extracted_text,
         extraction_status=KnowledgeExtractionStatus.EXTRACTED,
+        content_checksum=content_checksum,
         source_metadata={"file_size": file_size, "imported_by": str(current_user.id)},
     )
     session.add(source)
     await session.commit()
     await session.refresh(source)
-    return KnowledgeSourceResponse.model_validate(source)
+    return _source_to_response(source)
+
+
+@router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_knowledge_source(
+    source_id: uuid.UUID,
+    organization_id: uuid.UUID | None = Query(None),
+    current_user: User = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> None:
+    """Delete a knowledge source. Knowledge already in the playbook stays until the owner edits it."""
+    target_org_id = await _resolve_authorized_org_id(
+        organization_id, current_user, session,
+        [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.MANAGER],
+    )
+    source = (
+        await session.execute(
+            select(KnowledgeSource).where(
+                KnowledgeSource.id == source_id,
+                KnowledgeSource.organization_id == target_org_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not source:
+        raise NotFoundException("Knowledge source not found")
+
+    audit = AuditLog(
+        actor=str(current_user.id),
+        action="knowledge_source.deleted",
+        entity="KnowledgeSource",
+        entity_id=str(source_id),
+        meta={
+            "title": source.title,
+            "source_type": source.source_type.value,
+            "organization_id": str(target_org_id),
+        },
+    )
+    session.add(audit)
+    await session.delete(source)
+    await session.commit()

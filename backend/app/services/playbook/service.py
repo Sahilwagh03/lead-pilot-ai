@@ -95,6 +95,7 @@ class PlaybookService:
         knowledge_section: tuple[str, str] | None = None,
         user_id: uuid.UUID | None = None,
         replace_services: bool = False,
+        source_id: uuid.UUID | None = None,
     ) -> tuple[BusinessPlaybookVersion, dict[str, Any]]:
         """Smartly merge AI-extracted structured data & raw knowledge into the Playbook draft without clobbering existing setup."""
         pb = await self.get_or_initialize_playbook(organization_id)
@@ -243,17 +244,41 @@ class PlaybookService:
                     existing_handoff["handoff_message"] = extracted.handoff_config.handoff_message
                 update_data["handoff_config"] = existing_handoff
 
-        # 6. Append compiled Markdown to additional_knowledge if provided
+        # 6. Append/replace compiled Markdown in additional_knowledge if provided
         if knowledge_section:
             sec_title, sec_content = knowledge_section
-            section_block = f"## {sec_title}\n{sec_content}".strip()
-            current_knowledge = (draft.additional_knowledge or "").strip()
-            if section_block and section_block not in current_knowledge:
-                update_data["additional_knowledge"] = (
-                    f"{current_knowledge}\n\n{section_block}".strip()
-                    if current_knowledge
-                    else section_block
+            if source_id:
+                # Wrap in source markers so the Copilot and prompt compiler can target this block
+                section_block = (
+                    f"<!-- source:{source_id} -->\n"
+                    f"## {sec_title}\n{sec_content}\n"
+                    f"<!-- /source:{source_id} -->"
+                ).strip()
+                current_knowledge = (draft.additional_knowledge or "").strip()
+                import re as _re
+                # Replace existing block for this source_id if present, otherwise append
+                pattern = (
+                    rf"<!-- source:{source_id} -->.*?<!-- /source:{source_id} -->"
                 )
+                if _re.search(pattern, current_knowledge, _re.DOTALL):
+                    new_knowledge = _re.sub(pattern, section_block, current_knowledge, flags=_re.DOTALL)
+                else:
+                    new_knowledge = (
+                        f"{current_knowledge}\n\n{section_block}".strip()
+                        if current_knowledge
+                        else section_block
+                    )
+                update_data["additional_knowledge"] = new_knowledge
+            else:
+                # Legacy path: no source_id, append by heading (deduplicated)
+                section_block = f"## {sec_title}\n{sec_content}".strip()
+                current_knowledge = (draft.additional_knowledge or "").strip()
+                if section_block and section_block not in current_knowledge:
+                    update_data["additional_knowledge"] = (
+                        f"{current_knowledge}\n\n{section_block}".strip()
+                        if current_knowledge
+                        else section_block
+                    )
 
         if update_data:
             draft = await self.repo.save_or_update_draft(

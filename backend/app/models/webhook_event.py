@@ -22,7 +22,7 @@ class WebhookProcessingStatus(str, enum.Enum):
 class WebhookEvent(Base, UUIDMixin):
     __tablename__ = "webhook_events"
 
-    event_id: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    event_id: Mapped[str] = mapped_column(String(512), unique=True, index=True, nullable=False)
     event_type: Mapped[str] = mapped_column(String(64), nullable=False)
     processing_status: Mapped[WebhookProcessingStatus] = mapped_column(
         Enum(WebhookProcessingStatus, name="webhook_processing_status", native_enum=False),

@@ -1,9 +1,9 @@
 """Website Import Service with strict SSRF protection, multi-page crawling, and Markdown export."""
 
 import asyncio
+import hashlib
 import html.parser
 import ipaddress
-import os
 import re
 import socket
 import uuid
@@ -15,8 +15,6 @@ import httpx
 
 from app.core.exceptions import BadRequestException
 from app.core.logging import logger
-
-UPLOAD_ROOT = os.path.abspath(os.path.join(os.getcwd(), "uploads"))
 
 HIGH_PRIORITY_KEYWORDS = (
     "service",
@@ -310,11 +308,11 @@ class WebsiteImportService:
         organization_id: uuid.UUID,
         max_pages: int = 10,
         max_depth: int = 2,
-    ) -> tuple[str, str, list[CrawledPage], str, str]:
+    ) -> tuple[str, str, list[CrawledPage], str]:
         """Crawl root URL + discovered internal pages (services, pricing, detail pages) and compile a .md file.
 
         Returns:
-            (root_title, compiled_markdown, crawled_pages, saved_md_path, md_filename)
+            (root_title, compiled_markdown, crawled_pages, content_checksum)
         """
         valid_url = cls.validate_public_url(url)
         parsed_root = urlparse(valid_url)
@@ -377,13 +375,5 @@ class WebsiteImportService:
         if len(compiled_md) > 200000:
             compiled_md = compiled_md[:200000] + "\n\n...[compiled markdown truncated]"
 
-        # Save .md file in tenant-scoped uploads/{org_id}/
-        org_dir = os.path.join(UPLOAD_ROOT, str(organization_id))
-        os.makedirs(org_dir, exist_ok=True)
-        safe_host = re.sub(r"[^a-zA-Z0-9_-]", "-", root_host.removeprefix("www.")).strip("-") or "website"
-        md_filename = f"{safe_host}-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}.md"
-        saved_path = os.path.join(org_dir, md_filename)
-        with open(saved_path, "w", encoding="utf-8") as f:
-            f.write(compiled_md)
-
-        return root_title, compiled_md, crawled_pages, saved_path, md_filename
+        content_checksum = hashlib.sha256(compiled_md.encode("utf-8")).hexdigest()
+        return root_title, compiled_md, crawled_pages, content_checksum

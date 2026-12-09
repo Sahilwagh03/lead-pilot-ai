@@ -83,6 +83,13 @@ class MetaInstagramService:
         user_id: uuid.UUID,
         session: AsyncSession,
     ) -> InstagramChannel:
+        """Exchange the Unified Login code for a token and connect the assigned Instagram account.
+
+        With a Unified Login configuration (Facebook Login for Business, token type
+        "System-user access token"), Meta returns a Business Integration System User
+        token scoped to the Instagram accounts the user picked in the dialog. No
+        Facebook Page is involved.
+        """
         if not cls.is_oauth_enabled():
             raise BadRequestException("Instagram Unified Login is not configured on the server")
 
@@ -108,55 +115,153 @@ class MetaInstagramService:
             access_token = data.get("access_token")
             if not access_token:
                 raise BadRequestException("Meta OAuth response did not include an access_token")
+            access_token = str(access_token)
 
-            expires_in = data.get("expires_in")
-            expires_at = (
-                datetime.now(UTC) + timedelta(seconds=int(expires_in))
-                if expires_in
-                else None  # SUAT (System-User Access Token) does not expire
-            )
+            expires_at = await cls._resolve_token_expiry(client, access_token, data.get("expires_in"))
 
         return await cls.connect_with_token(
             organization_id=organization_id,
             user_id=user_id,
-            access_token=str(access_token),
+            access_token=access_token,
             token_expires_at=expires_at,
             session=session,
         )
 
-    @classmethod
-    async def fetch_profile(cls, access_token: str) -> dict[str, Any]:
-        """Resolve Instagram Business profile via Unified Login (FB Graph /me/accounts) or IG Graph (/me)."""
-        token = access_token.strip()
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            # 1. Try Unified Login / Facebook Graph API (/me/accounts -> instagram_business_account)
+    @staticmethod
+    async def _resolve_token_expiry(
+        client: httpx.AsyncClient,
+        access_token: str,
+        expires_in: Any,
+    ) -> datetime | None:
+        """Work out when a Meta token expires; None means it never expires (system-user token)."""
+        if expires_in:
             try:
-                fb_res = await client.get(
-                    f"{settings.meta_base_url}/me/accounts",
-                    params={
-                        "fields": "id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}",
-                        "access_token": token,
-                    },
-                )
-                if fb_res.status_code == 200:
-                    pages = fb_res.json().get("data") or []
-                    for page in pages:
-                        ig = page.get("instagram_business_account")
-                        if ig and ig.get("id"):
-                            # Prefer Page-scoped token if available, otherwise keep SUAT/user token
-                            effective_token = page.get("access_token") or token
-                            return {
-                                "user_id": str(ig["id"]),
-                                "username": ig.get("username"),
-                                "name": ig.get("name") or page.get("name"),
-                                "profile_picture_url": ig.get("profile_picture_url"),
-                                "effective_token": str(effective_token),
-                                "page_id": str(page["id"]),
-                            }
-            except httpx.HTTPError:
+                return datetime.now(UTC) + timedelta(seconds=int(expires_in))
+            except (TypeError, ValueError):
                 pass
 
-            # 2. Fallback to Instagram Graph API (/me) for direct IG tokens
+        # The code exchange often omits expires_in; ask debug_token for the real value.
+        try:
+            res = await client.get(
+                f"{settings.meta_base_url}/debug_token",
+                params={
+                    "input_token": access_token,
+                    "access_token": f"{settings.META_APP_ID}|{settings.META_APP_SECRET}",
+                },
+            )
+            if res.status_code == 200:
+                info = res.json().get("data") or {}
+                scopes = info.get("scopes") or []
+                if "instagram_manage_messages" not in scopes:
+                    logger.warning(
+                        "Instagram Unified Login token is missing instagram_manage_messages (scopes=%s); "
+                        "DM replies will fail until the login configuration includes it.",
+                        scopes,
+                    )
+                expires_ts = int(info.get("expires_at") or 0)
+                if expires_ts > 0:
+                    return datetime.fromtimestamp(expires_ts, tz=UTC)
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            logger.warning("Instagram debug_token lookup failed: %s", exc)
+        return None
+
+    @staticmethod
+    async def _list_assigned_instagram_accounts(
+        client: httpx.AsyncClient,
+        token: str,
+    ) -> list[dict[str, Any]]:
+        """Unified Login: Instagram accounts the system-user token was granted (no Page needed)."""
+        accounts: list[dict[str, Any]] = []
+        url: str | None = f"{settings.meta_base_url}/me/assigned_instagram_accounts"
+        params: dict[str, str] | None = {
+            "fields": "id,username,name,profile_picture_url",
+            "limit": "100",
+            "access_token": token,
+        }
+        # Follow pagination, but cap it so a bad response can't loop forever.
+        for _ in range(10):
+            if not url:
+                break
+            res = await client.get(url, params=params)
+            if res.status_code != 200:
+                logger.info(
+                    "assigned_instagram_accounts returned %s: %s", res.status_code, res.text[:200]
+                )
+                break
+            body = res.json()
+            accounts.extend(a for a in (body.get("data") or []) if a.get("id"))
+            url = (body.get("paging") or {}).get("next")
+            params = None  # paging.next already carries the query string
+        return accounts
+
+    @classmethod
+    async def fetch_profile(cls, access_token: str) -> dict[str, Any]:
+        """Resolve the Instagram professional account behind a token.
+
+        Order:
+          1. Unified Login system-user token -> /me/assigned_instagram_accounts (no Page).
+          2. Legacy Facebook Login user token -> /me/accounts -> Page.instagram_business_account.
+          3. Direct Instagram Login token (IG...) -> graph.instagram.com/me.
+        """
+        token = access_token.strip()
+        is_ig_direct = token.startswith("IG")
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            if not is_ig_direct:
+                # 1. Unified Login (Page-free)
+                try:
+                    assigned = await cls._list_assigned_instagram_accounts(client, token)
+                except httpx.HTTPError as exc:
+                    logger.warning("Unified Login account discovery failed: %s", exc)
+                    assigned = []
+                if assigned:
+                    if len(assigned) > 1:
+                        logger.warning(
+                            "Unified Login token grants %d Instagram accounts; connecting the first (%s). "
+                            "Pick a single Instagram account in the login dialog to control this.",
+                            len(assigned),
+                            assigned[0].get("username") or assigned[0]["id"],
+                        )
+                    ig = assigned[0]
+                    return {
+                        "user_id": str(ig["id"]),
+                        "username": ig.get("username"),
+                        "name": ig.get("name"),
+                        "profile_picture_url": ig.get("profile_picture_url"),
+                        "effective_token": token,
+                        "page_id": None,
+                    }
+
+                # 2. Legacy Page-linked account (Facebook Login user token)
+                try:
+                    fb_res = await client.get(
+                        f"{settings.meta_base_url}/me/accounts",
+                        params={
+                            "fields": "id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}",
+                            "access_token": token,
+                        },
+                    )
+                    if fb_res.status_code == 200:
+                        for page in fb_res.json().get("data") or []:
+                            ig = page.get("instagram_business_account")
+                            if ig and ig.get("id"):
+                                return {
+                                    "user_id": str(ig["id"]),
+                                    "username": ig.get("username"),
+                                    "name": ig.get("name") or page.get("name"),
+                                    "profile_picture_url": ig.get("profile_picture_url"),
+                                    "effective_token": str(page.get("access_token") or token),
+                                    "page_id": str(page["id"]),
+                                }
+                except httpx.HTTPError:
+                    pass
+
+                raise BadRequestException(
+                    "No Instagram professional account was shared with LeadPilot. In the Meta login "
+                    "window, select your business portfolio and an Instagram account (Business or "
+                    "Creator) that has been added to that portfolio in Meta Business Suite."
+                )
+
+            # 3. Direct Instagram Login token
             try:
                 ig_res = await client.get(
                     f"{settings.instagram_graph_base_url}/me",
@@ -199,19 +304,7 @@ class MetaInstagramService:
         effective_token = str(profile.get("effective_token") or access_token).strip()
         page_id = profile.get("page_id")
 
-        # Best-effort subscribe Page to messaging webhooks if connected via Unified Login
-        if page_id:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                try:
-                    await client.post(
-                        f"{settings.meta_base_url}/{page_id}/subscribed_apps",
-                        params={
-                            "subscribed_fields": "messages,messaging_postbacks",
-                            "access_token": effective_token,
-                        },
-                    )
-                except httpx.HTTPError as exc:
-                    logger.warning("Failed to subscribe Page %s to Instagram webhooks: %s", page_id, exc)
+        await cls._subscribe_webhooks(ig_account_id, page_id, effective_token)
 
         existing = (
             await session.execute(
@@ -251,6 +344,42 @@ class MetaInstagramService:
         await session.commit()
         await session.refresh(channel)
         return channel
+
+    @staticmethod
+    async def _subscribe_webhooks(ig_account_id: str, page_id: str | None, token: str) -> None:
+        """Best-effort: subscribe the connected account to this app's messaging webhooks.
+
+        - Legacy Page-linked accounts subscribe through the Page.
+        - Unified Login / Instagram Login accounts subscribe on the Instagram account itself.
+        Failures are logged only: the app-level webhook in the Meta dashboard still applies.
+        """
+        if page_id:
+            url = f"{settings.meta_base_url}/{page_id}/subscribed_apps"
+            fields = "messages,messaging_postbacks"
+        else:
+            base = (
+                settings.instagram_graph_base_url if token.startswith("IG") else settings.meta_base_url
+            )
+            url = f"{base}/{ig_account_id}/subscribed_apps"
+            fields = "messages,messaging_postbacks,messaging_seen"
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            try:
+                res = await client.post(
+                    url,
+                    params={"subscribed_fields": fields, "access_token": token},
+                )
+                if res.status_code != 200:
+                    logger.warning(
+                        "Instagram webhook subscription for %s returned %s: %s",
+                        page_id or ig_account_id,
+                        res.status_code,
+                        res.text[:200],
+                    )
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "Failed to subscribe %s to Instagram webhooks: %s", page_id or ig_account_id, exc
+                )
 
     @classmethod
     async def get_active_channel(
@@ -313,8 +442,16 @@ class MetaInstagramService:
             raise BadRequestException("No active Instagram channel found to refresh.")
 
         if channel.token_expires_at is None:
-            # System-user access tokens (SUAT) do not expire
+            # Unified Login system-user tokens do not expire
             return channel
+
+        if not channel.access_token.startswith("IG"):
+            # Facebook-issued tokens (Unified Login / Facebook Login) cannot be refreshed with
+            # ig_refresh_token; the only way to renew them is to sign in again.
+            raise BadRequestException(
+                "This Instagram connection uses a Meta business token that can't be refreshed here. "
+                "Disconnect and reconnect with 'Continue with Instagram' to renew it."
+            )
 
         async with httpx.AsyncClient(timeout=15.0) as client:
             try:

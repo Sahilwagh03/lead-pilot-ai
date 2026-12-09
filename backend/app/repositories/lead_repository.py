@@ -155,9 +155,13 @@ class LeadRepository(BaseRepository[Lead]):
         if assigned_agent_id:
             query = query.where(Lead.assigned_agent_id == assigned_agent_id)
         if search:
-            search_term = f"%{search.strip()}%"
+            # Accept "+91…" for phones and "@handle" for Instagram usernames.
+            # autoescape: "_" and "%" in usernames are literal, not LIKE wildcards.
+            term = search.strip().lstrip("@+")
             query = query.where(
-                (Lead.name.ilike(search_term)) | (Lead.whatsapp_phone.ilike(search_term))
+                Lead.name.icontains(term, autoescape=True)
+                | Lead.whatsapp_phone.icontains(term, autoescape=True)
+                | Lead.instagram_username.icontains(term, autoescape=True)
             )
 
         # Count total matching

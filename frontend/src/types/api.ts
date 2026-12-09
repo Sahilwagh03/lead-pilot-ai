@@ -472,10 +472,11 @@ export interface KnowledgeSource {
   title: string;
   source_url?: string | null;
   original_filename?: string | null;
-  file_reference?: string | null;
   extraction_status: string;
   extracted_content: string;
   source_metadata: Record<string, unknown>;
+  content_checksum?: string | null;
+  duplicate?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -503,6 +504,88 @@ export interface InstagramAccountInfo {
   masked_token?: string | null;
   status: string;
 }
+
+// ── AI Copilot ───────────────────────────────────────────────────────────────
+
+export interface CopilotOp {
+  op: string;
+  path: string;
+  match?: Record<string, unknown> | null;
+  value?: unknown;
+  reason?: string | null;
+}
+
+export type CopilotTurnKind = "answer" | "clarify" | "proposal";
+
+export interface CopilotTurn {
+  kind: CopilotTurnKind;
+  message: string;
+  summary?: string | null;
+  ops: CopilotOp[];
+  warnings: string[];
+}
+
+export type ProposalStatus = "PENDING" | "APPLIED" | "DISCARDED" | "SUPERSEDED" | "CONFLICT";
+
+export interface CopilotSession {
+  id: string;
+  organization_id: string;
+  messages: Array<{ role: "user" | "assistant"; content: string }>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CopilotMessageResponse {
+  session_id: string;
+  turn: CopilotTurn;
+  proposal_id?: string | null;
+  proposal_status?: ProposalStatus | null;
+}
+
+export interface CopilotProposal {
+  id: string;
+  organization_id: string;
+  session_id: string;
+  base_version_id: string;
+  summary: string;
+  ops: CopilotOp[];
+  before_snapshot?: Record<string, unknown> | null;
+  after_snapshot?: Record<string, unknown> | null;
+  status: ProposalStatus;
+  applied_version_id?: string | null;
+  preview_results?: Record<string, unknown> | null;
+  warnings?: string[] | null;
+  created_at: string;
+  decided_at?: string | null;
+}
+
+export interface CopilotPreviewResponse {
+  proposal_id: string;
+  sample_message: string;
+  before_reply: string;
+  after_reply: string;
+  suggested_messages: string[];
+}
+
+export interface DraftStatusResponse {
+  has_draft: boolean;
+  change_source?: string | null;
+  updated_at?: string | null;
+}
+
+export interface FieldDiff {
+  path: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface VersionDiffResponse {
+  version_id: string;
+  against_version_id?: string | null;
+  diffs: FieldDiff[];
+}
+
+// ── Instagram ─────────────────────────────────────────────────────────────────
 
 export interface InstagramIntegrationStatus {
   connected: boolean;

@@ -73,7 +73,6 @@ class InstagramClient:
         if len(text) > 1000:
             text = text[:997] + "..."
 
-        url = f"{self._api_base}/me/messages"
         payload = {
             "recipient": {"id": recipient_igsid.strip()},
             "message": {"text": text},
@@ -83,15 +82,32 @@ class InstagramClient:
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            try:
-                res = await client.post(url, headers=headers, json=payload)
-            except httpx.HTTPError as exc:
-                raise ExternalServiceException(
-                    f"Instagram messaging request failed: {exc}"
-                ) from exc
+        # Unified Login system-user tokens have no "me" that maps to the Instagram account,
+        # so address the Instagram account directly. Legacy Page tokens resolve "me" to the
+        # Page, so they keep /me/messages as a fallback.
+        urls = []
+        if self.instagram_account_id:
+            urls.append(f"{self._api_base}/{self.instagram_account_id}/messages")
+        urls.append(f"{self._api_base}/me/messages")
 
-            if res.status_code not in (200, 201):
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res: httpx.Response | None = None
+            for url in urls:
+                try:
+                    res = await client.post(url, headers=headers, json=payload)
+                except httpx.HTTPError as exc:
+                    raise ExternalServiceException(
+                        f"Instagram messaging request failed: {exc}"
+                    ) from exc
+                if res.status_code in (200, 201):
+                    break
+                logger.info(
+                    "Instagram send via %s returned %s; trying next endpoint", url, res.status_code
+                )
+
+            if res is None or res.status_code not in (200, 201):
+                if res is None:
+                    raise ExternalServiceException("Instagram messaging request was not sent.")
                 logger.error("Instagram send_text_message error (%s): %s", res.status_code, res.text[:300])
                 try:
                     err = (res.json().get("error") or {}).get("message", res.text[:200])

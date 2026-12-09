@@ -38,10 +38,11 @@ class KnowledgeSourceResponse(BaseModel):
     title: str
     source_url: str | None = None
     original_filename: str | None = None
-    file_reference: str | None = None
     extraction_status: KnowledgeExtractionStatus
     extracted_content: str
     source_metadata: dict[str, Any]
+    content_checksum: str | None = None
+    duplicate: bool = False
     created_at: datetime
     updated_at: datetime
 

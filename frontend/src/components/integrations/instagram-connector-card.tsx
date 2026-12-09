@@ -11,61 +11,9 @@ import {
   Unlink,
 } from "lucide-react";
 
-function InstagramLogo({ className = "h-5 w-5" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
-      <defs>
-        <radialGradient id="ig-official-grad" cx="30%" cy="107%" r="150%">
-          <stop offset="0%" stopColor="#fdf497" />
-          <stop offset="5%" stopColor="#fdf497" />
-          <stop offset="45%" stopColor="#fd5949" />
-          <stop offset="60%" stopColor="#d6249f" />
-          <stop offset="90%" stopColor="#285AEB" />
-        </radialGradient>
-      </defs>
-      <rect width="24" height="24" rx="6" fill="url(#ig-official-grad)" />
-      <rect
-        x="4.75"
-        y="4.75"
-        width="14.5"
-        height="14.5"
-        rx="4.25"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="1.75"
-      />
-      <circle
-        cx="12"
-        cy="12"
-        r="3.4"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="1.75"
-      />
-      <circle cx="16.6" cy="7.4" r="1.05" fill="#ffffff" />
-    </svg>
-  );
-}
-
-function InstagramOutlineIcon({ className = "h-4 w-4" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
-      <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
-      <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
-    </svg>
-  );
-}
 import { toast } from "sonner";
+import { InstagramLogo } from "@/components/brand/channel-icons";
+import { WEBHOOK_URLS } from "@/constants";
 import {
   useConnectInstagramOAuth,
   useConnectInstagramToken,
@@ -226,8 +174,7 @@ export function InstagramConnectorCard() {
                   size="icon"
                   className="h-6 w-6 shrink-0"
                   onClick={() => {
-                    const url = `${window.location.origin.replace(":3000", ":8000")}/webhooks/instagram`;
-                    void navigator.clipboard.writeText(url);
+                    void navigator.clipboard.writeText(WEBHOOK_URLS.INSTAGRAM);
                     toast.success("Instagram webhook URL copied");
                   }}
                 >

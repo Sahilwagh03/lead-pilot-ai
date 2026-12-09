@@ -156,6 +156,11 @@ class BusinessPlaybookVersion(Base, UUIDMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Version provenance (Part B)
+    change_source: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    change_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(GUID, nullable=True)
+
     # Relationships
     playbook = relationship("BusinessPlaybook", back_populates="versions")
     creator = relationship("User")
