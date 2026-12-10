@@ -18,13 +18,16 @@ export interface KnowledgeFilters {
 }
 
 export function useKnowledgeEntries(filters: KnowledgeFilters = {}) {
+  const { activeOrgId } = useAuth();
   return useQuery({
-    queryKey: ["knowledge", "entries", filters],
+    queryKey: ["knowledge", "entries", activeOrgId, filters],
+    enabled: Boolean(activeOrgId),
     queryFn: async () => {
       const { data } = await apiClient.get<KnowledgeEntry[]>(
         API_ENDPOINTS.KNOWLEDGE.LIST,
         {
           params: {
+            organization_id: activeOrgId,
             category: filters.category || undefined,
             language: filters.language || undefined,
             search: filters.search || undefined,
@@ -38,13 +41,15 @@ export function useKnowledgeEntries(filters: KnowledgeFilters = {}) {
 }
 
 export function useCreateKnowledgeEntry() {
+  const { activeOrgId } = useAuth();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (payload: KnowledgeCreateRequest) => {
       const { data } = await apiClient.post<KnowledgeEntry>(
         API_ENDPOINTS.KNOWLEDGE.CREATE,
-        payload
+        payload,
+        { params: { organization_id: activeOrgId } }
       );
       return data;
     },
@@ -59,6 +64,7 @@ export function useCreateKnowledgeEntry() {
 }
 
 export function useUpdateKnowledgeEntry() {
+  const { activeOrgId } = useAuth();
   const queryClient = useQueryClient();
 
   return useMutation({
@@ -71,7 +77,8 @@ export function useUpdateKnowledgeEntry() {
     }) => {
       const { data } = await apiClient.patch<KnowledgeEntry>(
         API_ENDPOINTS.KNOWLEDGE.DETAIL(id),
-        payload
+        payload,
+        { params: { organization_id: activeOrgId } }
       );
       return data;
     },
@@ -86,11 +93,14 @@ export function useUpdateKnowledgeEntry() {
 }
 
 export function useDeleteKnowledgeEntry() {
+  const { activeOrgId } = useAuth();
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async (id: string) => {
-      await apiClient.delete(API_ENDPOINTS.KNOWLEDGE.DETAIL(id));
+      await apiClient.delete(API_ENDPOINTS.KNOWLEDGE.DETAIL(id), {
+        params: { organization_id: activeOrgId },
+      });
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["knowledge", "entries"] });

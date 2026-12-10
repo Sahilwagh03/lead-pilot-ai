@@ -38,7 +38,7 @@ LeadPilot supports platform-level `UserRole` (`ADMIN` = SuperAdmin across worksp
 ### 3.1 Multi-Channel Messaging Connectors
 
 #### A. WhatsApp Business Connector
-- **Providers:** Meta WhatsApp Cloud API (primary, per-org credentials in `whatsapp_channels` with `.env` fallback) and Twilio WhatsApp (`twilio_whatsapp`).
+- **Provider:** Meta WhatsApp Cloud API (per-org credentials in `whatsapp_channels` with `.env` fallback).
 - **Connection Methods:**
   1. One-click **Continue with Meta** OAuth (`whatsapp_business_management`, `whatsapp_business_messaging`), automatically upgrading short-lived OAuth tokens to **60-day long-lived tokens** via `fb_exchange_token`, discovering WABA phone numbers, and subscribing app webhooks.
   2. Manual **Access Token + Phone Number ID + WABA ID** configuration with number discovery and test message verification.

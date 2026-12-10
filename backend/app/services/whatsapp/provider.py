@@ -1,7 +1,7 @@
 """WhatsApp Provider Abstraction Interface.
 
 Decouples high-level business logic, workers, and conversational workflows
-from specific WhatsApp BSPs (Twilio Programmable Messaging, Meta Cloud API, or Mock).
+from specific WhatsApp providers (Meta Cloud API or Mock).
 """
 
 import uuid
@@ -132,9 +132,6 @@ def get_whatsapp_provider() -> WhatsAppProvider:
     provider_name = getattr(settings, "MESSAGING_PROVIDER", "meta").lower()
     if provider_name == "meta":
         return MetaWhatsAppProvider()
-    elif provider_name == "twilio":
-        from app.services.twilio.messaging import TwilioWhatsAppProvider
-        return TwilioWhatsAppProvider()
     else:
         return MockWhatsAppProvider()
 

@@ -112,6 +112,30 @@ class WhatsAppClient:
 
         return await self._dispatch_request("POST", f"{self.base_url}/messages", payload)
 
+    async def upload_media(self, data: bytes, mime_type: str, file_name: str) -> str:
+        """Upload media to this phone number and return Meta's media id (reusable for ~30 days)."""
+        if self.mock_mode:
+            import uuid
+            return f"mock-media-{uuid.uuid4().hex}"
+        async with httpx.AsyncClient(timeout=60.0) as http_client:
+            try:
+                response = await http_client.post(
+                    f"{self.base_url}/media",
+                    headers={"Authorization": f"Bearer {self.access_token}"},
+                    data={"messaging_product": "whatsapp", "type": mime_type},
+                    files={"file": (file_name, data, mime_type)},
+                )
+            except httpx.RequestError as exc:
+                raise WhatsAppAPIError(f"Network error uploading media to Meta: {exc}") from exc
+        body = response.json() if response.content else {}
+        if response.status_code >= 400 or not body.get("id"):
+            err = body.get("error", {})
+            raise WhatsAppAPIError(
+                f"Meta media upload failed ({err.get('code', response.status_code)}): {err.get('message', response.text[:200])}",
+                details={"status_code": response.status_code, "meta_error": err},
+            )
+        return str(body["id"])
+
     async def mark_message_as_read(self, message_id: str) -> dict[str, Any]:
         """Send read receipt to Meta for an incoming message."""
         payload = {

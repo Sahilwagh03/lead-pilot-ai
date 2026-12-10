@@ -11,7 +11,9 @@ from app.core.exceptions import AIError
 from app.core.logging import logger
 from app.models.base import utc_now
 from app.models.conversation import ConversationMode
-from app.models.lead import LeadSource, LeadStatus, LeadStatusHistory
+from app.models.lead import Lead, LeadSource, LeadStatus, LeadStatusHistory
+from app.services.automations import engine as automation_engine
+from app.services.broadcasts import service as broadcast_service
 from app.models.message import DeliveryStatus, Message, MessageDirection, MessageType, SenderType
 from app.models.webhook_event import WebhookProcessingStatus
 from app.repositories.ai_run_repository import AIRunRepository
@@ -19,18 +21,21 @@ from app.repositories.campaign_repository import CampaignRepository
 from app.repositories.conversation_repository import ConversationRepository
 from app.repositories.knowledge_repository import KnowledgeRepository
 from app.repositories.lead_repository import LeadRepository
+from app.services.messaging.opt_out import (
+    META_ERROR_USER_STOPPED_MARKETING,
+    OptOutSource,
+    handle_inbound_keyword,
+    mark_opted_out,
+)
 from app.repositories.message_repository import MessageRepository
 from app.repositories.organization_repository import OrganizationRepository
-from app.repositories.outbound_repository import OutboundRepository
 from app.repositories.tag_repository import TagRepository
 from app.repositories.webhook_repository import WebhookRepository
 from app.services.ai.client import GeminiAIClient
 from app.services.ai.context import ConversationContextService
 from app.services.qualification.qualification_service import QualificationOrchestrator
-from app.services.twilio.messaging import TwilioWhatsAppProvider
 from app.services.whatsapp.client import WhatsAppClient
 from app.services.whatsapp.policy import MessagingPolicyService
-from app.services.whatsapp.provider import WhatsAppProvider, get_whatsapp_provider
 from app.services.whatsapp.webhook_parser import WhatsAppWebhookParser
 
 
@@ -137,9 +142,8 @@ async def handle_whatsapp_message_job(
             phone=msg.from_phone,
             name=msg.sender_name,
             source=source,
+            organization_id=resolved_org_id,
         )
-        if is_new_lead or lead.organization_id is None or channel is not None:
-            lead.organization_id = resolved_org_id
 
         # 2. Conversation lookup or creation
         conv, _ = await conv_repo.get_or_create_by_lead_id(lead.id)
@@ -193,6 +197,8 @@ async def handle_whatsapp_message_job(
                 received_at=msg.timestamp,
                 organization_id=resolved_org_id,
             )
+            if not msg.is_echo:
+                await _on_customer_message(session, lead)
 
             # Commit now so the lead and message show up in the dashboard immediately,
             # before the (possibly slow or retried) AI reply below.
@@ -208,6 +214,28 @@ async def handle_whatsapp_message_job(
                 changed_by="BUSINESS_APP",
                 reason="Detected agent reply from mobile WhatsApp Business App",
             )
+            await session.commit()
+            continue
+
+        # 6b. Marketing opt-out / opt-in keywords (STOP, START...): confirm and skip the AI.
+        keyword_reply = await handle_inbound_keyword(session, lead, msg.content, resolved_org_id)
+        if keyword_reply:
+            if lead.marketing_opt_out_at:
+                await automation_engine.on_opt_out(session, lead)
+            res = await wa.send_text_message(to_phone=lead.whatsapp_phone, body=keyword_reply)
+            await msg_repo.create_message(
+                conversation_id=conv.id,
+                direction=MessageDirection.OUTBOUND,
+                sender_type=SenderType.SYSTEM,
+                message_type=MessageType.TEXT,
+                content=keyword_reply,
+                whatsapp_message_id=(res.get("messages") or [{}])[0].get("id"),
+                delivery_status=DeliveryStatus.SENT,
+                reply_to_message_id=msg.message_id,
+                sent_at=utc_now(),
+                organization_id=resolved_org_id,
+            )
+            conv.last_message_at = utc_now()
             await session.commit()
             continue
 
@@ -338,7 +366,7 @@ async def handle_whatsapp_message_job(
 
         if not analysis:
             context = await context_service.build_context(lead, conv.id)
-            knowledge_entries = await know_repo.get_active_entries()
+            knowledge_entries = await know_repo.get_active_entries(resolved_org_id)
             try:
                 analysis, metrics = await ai.generate_reply_and_analysis(
                     context=context,
@@ -475,6 +503,30 @@ async def handle_whatsapp_message_job(
     logger.info("Successfully processed WhatsApp message job for event %s", event_id)
 
 
+def _meta_error_codes(error_details: dict[str, Any]) -> list[str]:
+    return [str(e.get("code")) for e in (error_details.get("errors") or []) if e.get("code") is not None]
+
+
+async def _on_customer_message(session: AsyncSession, lead: Lead) -> None:
+    """Campaign reply attribution + follow-up exit rules. Never blocks the inbound pipeline."""
+    try:
+        async with session.begin_nested():
+            await broadcast_service.on_inbound_reply(session, lead.id)
+            await automation_engine.on_inbound_message(session, lead)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning("Phase 3 inbound hooks failed for lead %s: %s", lead.id, exc)
+
+
+async def _record_send_failure(session: AsyncSession, message: Message, error_details: dict[str, Any]) -> None:
+    """Keep Meta's error on the message and opt out leads who stopped marketing messages."""
+    message.media_metadata = {**(message.media_metadata or {}), "send_error": error_details}
+    if META_ERROR_USER_STOPPED_MARKETING in _meta_error_codes(error_details):
+        conv = await ConversationRepository(session).get_by_id(message.conversation_id)
+        lead = await LeadRepository(session).get_by_id(conv.lead_id) if conv else None
+        if lead is not None:
+            mark_opted_out(lead, OptOutSource.META_BLOCKED)
+
+
 async def handle_whatsapp_status_job(
     session: AsyncSession,
     payload: dict[str, Any],
@@ -490,196 +542,23 @@ async def handle_whatsapp_status_job(
 
     msg_repo = MessageRepository(session)
     for st in statuses:
-        await msg_repo.update_delivery_status(
+        updated = await msg_repo.update_delivery_status(
             whatsapp_message_id=st.status_id,
             status=st.status,
         )
         logger.info("Updated delivery status for %s to %s", st.status_id, st.status.value)
+        if updated is not None and st.status == DeliveryStatus.FAILED and st.error_details:
+            await _record_send_failure(session, updated, st.error_details)
+        if updated is not None and updated.origin_type == "BROADCAST":
+            await broadcast_service.on_delivery_status(
+                session, st.status_id, st.status.value, _meta_error_codes(st.error_details or {})
+            )
 
     if event_id:
         webhook_repo = WebhookRepository(session)
         await webhook_repo.mark_processed(event_id, WebhookProcessingStatus.COMPLETED)
 
     await session.commit()
-
-
-async def handle_twilio_message_job(
-    session: AsyncSession,
-    payload: dict[str, Any],
-    ai_client: GeminiAIClient | None = None,
-    whatsapp_provider: WhatsAppProvider | None = None,
-) -> None:
-    """Process an inbound Twilio WhatsApp message through Gemini AI and dispatch outbound reply."""
-    import uuid
-
-    conv_id_str = payload.get("conversation_id")
-    msg_id_str = payload.get("message_id")
-    lead_id_str = payload.get("lead_id")
-
-    if not conv_id_str or not lead_id_str:
-        logger.error("Invalid job payload: missing conversation_id or lead_id")
-        return
-
-    conv_id = uuid.UUID(conv_id_str)
-    lead_id = uuid.UUID(lead_id_str)
-
-    lead_repo = LeadRepository(session)
-    conv_repo = ConversationRepository(session)
-    msg_repo = MessageRepository(session)
-    know_repo = KnowledgeRepository(session)
-    tag_repo = TagRepository(session)
-    ai_run_repo = AIRunRepository(session)
-    outbound_repo = OutboundRepository(session)
-    context_service = ConversationContextService(session)
-    qual_orchestrator = QualificationOrchestrator(session)
-
-    lead = await lead_repo.get_by_id(lead_id)
-    conv = await conv_repo.get_by_id(conv_id)
-    if not lead or not conv:
-        logger.warning("Lead %s or Conversation %s not found. Skipping.", lead_id, conv_id)
-        return
-
-    # 1. Mode check: If human agent is active or AI paused, suppress automated reply
-    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
-        logger.info("Conversation %s is in %s mode. Suppressing AI reply.", conv.id, conv.mode.value)
-        return
-
-    # 2. Global AI toggle
-    if not settings.AI_ENABLED:
-        logger.info("AI is globally disabled. Suppressing reply.")
-        return
-
-    # 3. Customer Service Window check
-    now = utc_now()
-    if conv.customer_service_window_expires_at and conv.customer_service_window_expires_at < now:
-        logger.warning(
-            "Customer service window expired at %s for conversation %s. Free-form reply suppressed.",
-            conv.customer_service_window_expires_at,
-            conv.id,
-        )
-        return
-
-    # 4. Fetch inbound message content & check if already replied
-    inbound_content = ""
-    if msg_id_str:
-        inbound_msg = await msg_repo.get_by_id(uuid.UUID(msg_id_str))
-        if inbound_msg:
-            if inbound_msg.content:
-                inbound_content = inbound_msg.content
-            from sqlalchemy import select
-
-            from app.models.message import Message
-            existing_outbound = await session.execute(
-                select(Message).where(
-                    Message.conversation_id == conv.id,
-                    Message.direction == MessageDirection.OUTBOUND,
-                    Message.created_at >= inbound_msg.created_at,
-                )
-            )
-            if existing_outbound.scalars().first():
-                logger.info(
-                    "Conversation %s was already replied to (e.g. via TwiML). Skipping duplicate dispatch.",
-                    conv.id,
-                )
-                return
-
-    ai = ai_client or GeminiAIClient()
-    provider = whatsapp_provider or get_whatsapp_provider()
-
-    # 5. Build context & fetch knowledge/tags
-    context = await context_service.build_context(lead, conv.id)
-    knowledge_entries = await know_repo.get_active_entries()
-    active_tags = await tag_repo.list_active_tags()
-    allowed_tag_names = [t.name for t in active_tags]
-
-    # 6. Execute Gemini AI Conversation Engine
-    analysis, metrics = await ai.generate_reply_and_analysis(
-        context=context,
-        latest_message=inbound_content,
-        knowledge_entries=knowledge_entries,
-        allowed_tags=allowed_tag_names,
-    )
-
-    # 7. Qualification, Scoring, and Tagging
-    await qual_orchestrator.process_ai_analysis(lead, analysis)
-
-    # 8. Record AI execution run
-    await ai_run_repo.record_run(
-        conversation_id=conv.id,
-        model=metrics["model"],
-        input_token_count=metrics["input_tokens"],
-        output_token_count=metrics["output_tokens"],
-        latency=metrics["latency"],
-        status=metrics["status"],
-        error=metrics.get("error"),
-    )
-
-    # 9. Race Condition Guard: Re-check conversation mode immediately before dispatch
-    await session.refresh(conv)
-    if conv.mode in [ConversationMode.HUMAN_ACTIVE, ConversationMode.AI_PAUSED]:
-        logger.warning(
-            "Race condition avoided: Conversation %s mode shifted to %s during AI execution. Discarding reply.",
-            conv.id,
-            conv.mode.value,
-        )
-        await session.commit()
-        return
-
-    # If human handoff requested by customer
-    if analysis.human_handoff_requested or analysis.callback_requested:
-        conv.mode = ConversationMode.HUMAN_ACTIVE
-        await lead_repo.update_status(
-            lead=lead,
-            new_status=LeadStatus.HUMAN_HANDOFF,
-            changed_by="AI_SYSTEM",
-            reason="Customer requested callback or human agent assistance",
-        )
-
-    # 10. Dispatch Outbound Message via Provider
-    try:
-        outbound_sid = await provider.send_text(
-            to=lead.whatsapp_phone,
-            body=analysis.reply,
-        )
-        if outbound_sid == "SM_sandbox_suppressed":
-            outbound_sid = await provider.send_template(
-                to=lead.whatsapp_phone,
-                template_id="HXfe5ab5f00277942d4d4200328b4d403c",
-                variables={},
-            )
-    except Exception:
-        outbound_sid = await provider.send_template(
-            to=lead.whatsapp_phone,
-            template_id="HXfe5ab5f00277942d4d4200328b4d403c",
-            variables={},
-        )
-
-    # 11. Persist Outbound Message and Tracking
-    conv.last_message_at = utc_now()
-    lead.last_agent_message_at = conv.last_message_at  # marks the lead as answered
-    await msg_repo.create_message(
-        conversation_id=conv.id,
-        direction=MessageDirection.OUTBOUND,
-        sender_type=SenderType.AI,
-        message_type=MessageType.TEXT,
-        content=analysis.reply,
-        twilio_message_sid=outbound_sid,
-        whatsapp_message_id=outbound_sid,
-        delivery_status=DeliveryStatus.SENT,
-        sent_at=utc_now(),
-    )
-
-    await outbound_repo.create_outbound(
-        conversation_id=conv.id,
-        recipient=lead.whatsapp_phone,
-        content=analysis.reply,
-        twilio_message_sid=outbound_sid,
-        sender_type=SenderType.AI,
-        status="SENT",
-    )
-
-    await session.commit()
-    logger.info("Successfully dispatched Twilio AI reply (SID: %s) for lead id=%s", outbound_sid, lead.id)
 
 
 async def handle_instagram_message_job(
@@ -735,7 +614,7 @@ async def handle_instagram_message_job(
     ai = ai_client or GeminiAIClient()
 
     # 2. Fetch sender profile best-effort and upsert Lead + Conversation(channel="INSTAGRAM")
-    existing_lead = await lead_repo.get_by_instagram_user_id(sender_id)
+    existing_lead = await lead_repo.get_by_instagram_user_id(sender_id, resolved_org_id)
     ig_username = existing_lead.instagram_username if existing_lead else None
     ig_name = existing_lead.name if existing_lead else None
     if not existing_lead or not ig_username:
@@ -747,9 +626,8 @@ async def handle_instagram_message_job(
         instagram_user_id=sender_id,
         username=ig_username,
         name=ig_name,
+        organization_id=resolved_org_id,
     )
-    if is_new_lead or lead.organization_id is None:
-        lead.organization_id = resolved_org_id
 
     conv, is_new_conv = await conv_repo.get_or_create_by_lead_id(lead.id, channel="INSTAGRAM")
     conv.channel = "INSTAGRAM"
@@ -787,6 +665,7 @@ async def handle_instagram_message_job(
             received_at=now_ts,
             organization_id=resolved_org_id,
         )
+        await _on_customer_message(session, lead)
 
     # "Message Request" = the business has never replied in this thread. Checked from
     # stored messages, so it stays correct when a retried job resumes here.
@@ -850,7 +729,7 @@ async def handle_instagram_message_job(
 
     if not analysis:
         context = await context_service.build_context(lead, conv.id)
-        knowledge_entries = await know_repo.get_active_entries()
+        knowledge_entries = await know_repo.get_active_entries(resolved_org_id)
         try:
             analysis, metrics = await ai.generate_reply_and_analysis(
                 context=context,

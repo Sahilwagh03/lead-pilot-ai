@@ -24,6 +24,12 @@ DEFAULT_PERMISSIONS = [
     ("roles:manage", "Manage Roles", "Create, edit, and delete custom roles & permissions", "TEAM"),
     ("channels:manage", "Manage Channels", "Connect and configure WhatsApp Cloud channels", "CHANNELS"),
     ("analytics:read", "View Analytics", "View dashboard KPIs and AI usage telemetry", "ANALYTICS"),
+    ("campaigns:read", "View Campaigns", "View broadcast campaigns and their results", "CAMPAIGNS"),
+    ("campaigns:write", "Edit Campaigns", "Create and edit campaign drafts, media and test sends", "CAMPAIGNS"),
+    ("campaigns:send", "Launch Campaigns", "Launch, schedule, pause and cancel broadcast campaigns", "CAMPAIGNS"),
+    ("automations:read", "View Automations", "View follow-up sequences and enrollments", "CAMPAIGNS"),
+    ("automations:write", "Manage Automations", "Create, edit and activate follow-up sequences", "CAMPAIGNS"),
+    ("leads:import", "Import Leads", "Import customer lists from Excel, CSV, documents or links", "LEADS"),
 ]
 
 DEFAULT_ROLE_TEMPLATES: dict[str, tuple[str, list[str]]] = {
@@ -37,6 +43,8 @@ DEFAULT_ROLE_TEMPLATES: dict[str, tuple[str, list[str]]] = {
             "leads:read", "leads:write", "inbox:read", "inbox:reply",
             "playbook:read", "playbook:write", "playbook:publish",
             "team:read", "team:write", "roles:manage", "channels:manage", "analytics:read",
+            "campaigns:read", "campaigns:write", "campaigns:send",
+            "automations:read", "automations:write", "leads:import",
         ],
     ),
     "manager": (
@@ -44,11 +52,12 @@ DEFAULT_ROLE_TEMPLATES: dict[str, tuple[str, list[str]]] = {
         [
             "leads:read", "leads:write", "inbox:read", "inbox:reply",
             "playbook:read", "playbook:write", "team:read", "analytics:read",
+            "campaigns:read", "campaigns:write", "automations:read", "automations:write", "leads:import",
         ],
     ),
     "agent": (
         "Handle live WhatsApp inbox and qualify assigned leads",
-        ["leads:read", "leads:write", "inbox:read", "inbox:reply", "playbook:read"],
+        ["leads:read", "leads:write", "inbox:read", "inbox:reply", "playbook:read", "campaigns:read", "automations:read"],
     ),
 }
 

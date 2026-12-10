@@ -1,15 +1,18 @@
 """Dashboard analytics service for CRM lead intelligence and AI metrics."""
 
 import uuid
+from collections import defaultdict
+from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.ai_run import AIRun
+from app.models.campaign import CampaignAttribution
 from app.models.conversation import Conversation
 from app.models.lead import Lead, LeadStatus, LeadTemperature
-from app.models.message import Message, SenderType
+from app.models.message import DeliveryStatus, Message, MessageDirection, MessageType, SenderType
 from app.models.organization import OrganizationUser
 from app.models.qualification import LeadQualification
 from app.models.user import User
@@ -24,7 +27,13 @@ from app.schemas.dashboard import (
     LeadStatusBreakdownResponse,
     LeadTemperatureBreakdownResponse,
     ServiceInterestsBreakdownResponse,
+    WhatsAppUsageResponse,
 )
+
+# Meta WhatsApp pricing rules, see get_whatsapp_usage.
+_SERVICE_WINDOW = timedelta(hours=24)
+_FEP_WINDOW = timedelta(days=7)
+_FREE_SERVICE_PER_MONTH = 1000
 
 
 class AnalyticsService:
@@ -250,3 +259,74 @@ class AnalyticsService:
             average_latency_seconds=round(float(avg_latency), 3),
             model=settings.GEMINI_MODEL,
         )
+
+    async def get_whatsapp_usage(self) -> WhatsAppUsageResponse:
+        """Count delivered outbound WhatsApp messages the way Meta bills them.
+
+        Per developers.facebook.com/docs/whatsapp/pricing (rules from Oct 1, 2026):
+        - Only delivered messages to the customer are charged; messages from customers are free.
+        - Free entry point: when a user messages from a Click-to-WhatsApp ad and the business
+          replies inside the 24h customer service window, that reply and every message for up
+          to 7 days after it are free, whatever the category.
+        - Each business phone number gets 1,000 free service (non-template) messages a month.
+          A workspace has one number, so the tier is applied per workspace and calendar month (UTC).
+        Templates use the category saved when they were sent; one without (older sends, or picked
+        by name in the inbox) counts as marketing, the highest rate, so the estimate never comes out low.
+        """
+        # Free entry point windows, per conversation, from Click-to-WhatsApp ad referrals.
+        ad_stmt = (
+            select(CampaignAttribution.conversation_id, CampaignAttribution.first_seen_at)
+            .join(Conversation, Conversation.id == CampaignAttribution.conversation_id)
+            .where(CampaignAttribution.source_type == "ad")
+        )
+        if self.organization_id:
+            ad_stmt = ad_stmt.where(Conversation.organization_id == self.organization_id)
+        fep: dict[uuid.UUID, list[tuple[datetime, datetime]]] = defaultdict(list)
+        for conv_id, seen_at in (await self.session.execute(ad_stmt)).all():
+            first_reply = (
+                await self.session.execute(
+                    select(func.min(Message.created_at)).where(
+                        Message.conversation_id == conv_id,
+                        Message.direction == MessageDirection.OUTBOUND,
+                        Message.created_at >= seen_at,
+                        Message.created_at <= seen_at + _SERVICE_WINDOW,
+                    )
+                )
+            ).scalar()
+            if first_reply:
+                fep[conv_id].append((first_reply, first_reply + _FEP_WINDOW))
+
+        stmt = (
+            select(
+                Message.conversation_id,
+                Message.created_at,
+                Message.message_type,
+                Message.media_metadata["category"].as_string(),
+            )
+            .join(Conversation, Conversation.id == Message.conversation_id)
+            .where(
+                Message.direction == MessageDirection.OUTBOUND,
+                Message.delivery_status.in_([DeliveryStatus.DELIVERED, DeliveryStatus.READ]),
+            )
+            .order_by(Message.created_at)
+        )
+        if self.organization_id:
+            stmt = stmt.where(Conversation.organization_id == self.organization_id)
+
+        usage = WhatsAppUsageResponse()
+        service_by_month: dict[tuple[int, int], int] = defaultdict(int)
+        for conv_id, created_at, mtype, cat in (await self.session.execute(stmt)).all():
+            if any(start <= created_at <= end for start, end in fep.get(conv_id, ())):
+                usage.free_entry_point += 1
+                continue
+            if mtype != MessageType.TEMPLATE:
+                service_by_month[(created_at.year, created_at.month)] += 1
+                continue
+            key = (cat or "").lower()
+            key = key if key in ("marketing", "utility", "authentication", "service") else "marketing"
+            setattr(usage, key, getattr(usage, key) + 1)
+
+        for n in service_by_month.values():
+            usage.free_service_tier += min(n, _FREE_SERVICE_PER_MONTH)
+            usage.service += max(0, n - _FREE_SERVICE_PER_MONTH)
+        return usage

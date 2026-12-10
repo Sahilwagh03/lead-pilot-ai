@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Calendar, ExternalLink, Loader2, Search, Sparkles, Trash2, Video, XCircle } from "lucide-react";
+import Link from "next/link";
+import { LeadMarketingPanel } from "@/components/messaging/lead-marketing-panel";
+import { Calendar, ExternalLink, Loader2, Search, Sparkles, Trash2, Upload, Video, XCircle } from "lucide-react";
 import {
   AwaitingReplyBadge,
   LeadChannelBadge,
@@ -85,12 +87,19 @@ export default function LeadsPipelinePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Leads Pipeline</h1>
-        <p className="text-sm text-muted-foreground">
-          Track AI-qualified WhatsApp and Instagram leads, budgets, timelines,
-          and scores.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Leads Pipeline</h1>
+          <p className="text-sm text-muted-foreground">
+            Track AI-qualified WhatsApp and Instagram leads, budgets, timelines,
+            and scores.
+          </p>
+        </div>
+        <Button asChild>
+          <Link href="/dashboard/leads/import">
+            <Upload className="h-4 w-4" /> Import leads
+          </Link>
+        </Button>
       </div>
 
       {/* Vercel-style Filter Toolbar */}
@@ -314,6 +323,8 @@ export default function LeadsPipelinePage() {
                   </Select>
                 </div>
               </div>
+
+              <LeadMarketingPanel lead={leadDetail} />
 
               <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold">

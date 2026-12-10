@@ -54,7 +54,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 export default function LiveInboxPage() {
   const [modeFilter, setModeFilter] = useState("ALL");
   const [channelFilter, setChannelFilter] = useState("ALL");
-  const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [selectedConvId, setSelectedConvId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("conversation")
+  );
   const [replyText, setReplyText] = useState("");
   const [openMeetDialog, setOpenMeetDialog] = useState(false);
   const [openTemplateDialog, setOpenTemplateDialog] = useState(false);

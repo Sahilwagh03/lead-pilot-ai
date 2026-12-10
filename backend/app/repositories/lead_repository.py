@@ -3,7 +3,7 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.lead import (
@@ -13,21 +13,33 @@ from app.models.lead import (
     LeadStatusHistory,
     LeadTemperature,
 )
+from app.models.base import utc_now
 from app.repositories.base import BaseRepository
+from app.services.messaging.phone import digits_only
 
 
 class LeadRepository(BaseRepository[Lead]):
     def __init__(self, session: AsyncSession):
         super().__init__(Lead, session)
 
-    async def get_by_phone(self, phone: str) -> Lead | None:
-        normalized_phone = phone.strip().replace("+", "")
-        query = select(Lead).where(Lead.whatsapp_phone == normalized_phone)
+    @staticmethod
+    def _scope(query, organization_id: uuid.UUID | None):
+        """Phones/IGSIDs are unique per workspace. Legacy rows without an org are adopted by the caller."""
+        if organization_id is None:
+            return query
+        return query.where(
+            or_(Lead.organization_id == organization_id, Lead.organization_id.is_(None))
+        ).order_by(Lead.organization_id.is_(None))
+
+    async def get_by_phone(self, phone: str, organization_id: uuid.UUID | None = None) -> Lead | None:
+        query = self._scope(select(Lead).where(Lead.whatsapp_phone == digits_only(phone)), organization_id)
         result = await self.session.execute(query)
         return result.scalars().first()
 
-    async def get_by_instagram_user_id(self, ig_user_id: str) -> Lead | None:
-        query = select(Lead).where(Lead.instagram_user_id == ig_user_id.strip())
+    async def get_by_instagram_user_id(
+        self, ig_user_id: str, organization_id: uuid.UUID | None = None
+    ) -> Lead | None:
+        query = self._scope(select(Lead).where(Lead.instagram_user_id == ig_user_id.strip()), organization_id)
         result = await self.session.execute(query)
         return result.scalars().first()
 
@@ -36,11 +48,14 @@ class LeadRepository(BaseRepository[Lead]):
         instagram_user_id: str,
         username: str | None = None,
         name: str | None = None,
+        organization_id: uuid.UUID | None = None,
     ) -> tuple[Lead, bool]:
-        """Find existing lead by Instagram user ID (IGSID) or create a new lead record."""
+        """Find existing lead by Instagram user ID (IGSID) in the workspace or create a new lead record."""
         ig_id = instagram_user_id.strip()
-        lead = await self.get_by_instagram_user_id(ig_id)
+        lead = await self.get_by_instagram_user_id(ig_id, organization_id)
         if lead:
+            if lead.organization_id is None and organization_id is not None:
+                lead.organization_id = organization_id
             if username and not lead.instagram_username:
                 lead.instagram_username = username
             if name and not lead.name:
@@ -50,6 +65,9 @@ class LeadRepository(BaseRepository[Lead]):
 
         display_name = name or (f"@{username}" if username else f"IG {ig_id[-6:]}")
         new_lead = Lead(
+            organization_id=organization_id,
+            consent_source="INBOUND_MESSAGE",
+            consent_at=utc_now(),
             instagram_user_id=ig_id,
             instagram_username=username,
             name=display_name,
@@ -68,12 +86,15 @@ class LeadRepository(BaseRepository[Lead]):
         name: str | None = None,
         source: LeadSource = LeadSource.ORGANIC_WHATSAPP,
         contact_id: str | None = None,
+        organization_id: uuid.UUID | None = None,
     ) -> tuple[Lead, bool]:
-        """Find existing lead by phone or create a new lead record."""
-        normalized_phone = phone.strip().replace("+", "")
-        lead = await self.get_by_phone(normalized_phone)
+        """Find existing lead by phone in the workspace or create a new lead record."""
+        normalized_phone = digits_only(phone)
+        lead = await self.get_by_phone(normalized_phone, organization_id)
 
         if lead:
+            if lead.organization_id is None and organization_id is not None:
+                lead.organization_id = organization_id
             # Update name if previously empty
             if not lead.name and name:
                 lead.name = name
@@ -84,6 +105,9 @@ class LeadRepository(BaseRepository[Lead]):
 
         # Create new lead
         new_lead = Lead(
+            organization_id=organization_id,
+            consent_source="INBOUND_MESSAGE",
+            consent_at=utc_now(),
             whatsapp_phone=normalized_phone,
             whatsapp_contact_id=contact_id,
             name=name,
@@ -132,6 +156,15 @@ class LeadRepository(BaseRepository[Lead]):
         )
         self.session.add(history)
         await self.session.flush()
+        try:
+            from app.services.automations.engine import on_status_changed
+
+            async with self.session.begin_nested():
+                await on_status_changed(self.session, lead, new_status.value)
+        except Exception as exc:  # follow-ups must never break a status change
+            from app.core.logging import logger
+
+            logger.warning("Automation status hook failed for lead %s: %s", lead.id, exc)
 
     async def list_leads_filtered(
         self,

@@ -1,12 +1,13 @@
 """Knowledge entry model for business information grounding."""
 
 import enum
+import uuid
 
-from sqlalchemy import Boolean, Enum, String, Text
+from sqlalchemy import Boolean, Enum, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
-from app.models.base import TimestampMixin, UUIDMixin
+from app.models.base import GUID, TimestampMixin, UUIDMixin
 
 
 class KnowledgeCategory(str, enum.Enum):
@@ -23,6 +24,12 @@ class KnowledgeCategory(str, enum.Enum):
 class KnowledgeEntry(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "knowledge_entries"
 
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID,
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     category: Mapped[KnowledgeCategory] = mapped_column(
         Enum(KnowledgeCategory, name="knowledge_category", native_enum=False),
         default=KnowledgeCategory.BUSINESS_INFO,

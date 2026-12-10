@@ -19,7 +19,6 @@ from app.models.conversation import (
     ConversationMode,
 )
 from app.models.conversation_memory import ConversationMemory
-from app.models.followup_job import FollowupJob, FollowupStatus
 from app.models.knowledge import KnowledgeCategory, KnowledgeEntry
 from app.models.knowledge_source import (
     KnowledgeDocument,
@@ -52,6 +51,16 @@ from app.models.organization import (
     WhatsAppChannel,
 )
 from app.models.outbound_message import OutboundMessage
+from app.models.messaging import LeadCustomField, MediaAsset, MessagingSettings
+from app.models.phase3 import (  # noqa: F401
+    AutomationEnrollment,
+    AutomationSequence,
+    AutomationStep,
+    BroadcastCampaign,
+    BroadcastRecipient,
+    ContactImport,
+    ContactImportRow,
+)
 from app.models.qualification import LeadQualification
 from app.models.rbac import Permission, Role, RolePermission
 from app.models.refresh_token import RefreshToken
@@ -73,8 +82,6 @@ __all__ = [
     "ConversationAssignment",
     "ConversationMode",
     "DeliveryStatus",
-    "FollowupJob",
-    "FollowupStatus",
     "JobStatus",
     "KnowledgeCategory",
     "KnowledgeEntry",
@@ -89,6 +96,9 @@ __all__ = [
     "MessageDirection",
     "MessageType",
     "OutboundMessage",
+    "LeadCustomField",
+    "MediaAsset",
+    "MessagingSettings",
     "RefreshToken",
     "RevokedToken",
     "SenderType",

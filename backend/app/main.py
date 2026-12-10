@@ -10,6 +10,10 @@ from app.api.v1.agent_setup import router as agent_setup_router
 from app.api.v1.agents import router as agents_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.campaigns import router as campaigns_router
+from app.api.v1.messaging import router as messaging_router
+from app.api.v1.lead_imports import router as lead_imports_router
+from app.api.v1.broadcasts import router as broadcasts_router
+from app.api.v1.automations import router as automations_router
 from app.api.v1.conversations import router as conversations_router
 from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.knowledge import router as knowledge_router
@@ -26,7 +30,6 @@ from app.api.v1.rbac import router as rbac_router
 from app.api.v1.settings import router as settings_router
 from app.api.v1.tags import router as tags_router
 from app.api.webhooks.instagram import router as instagram_webhook_router
-from app.api.webhooks.twilio import router as twilio_webhook_router
 from app.api.webhooks.whatsapp import router as whatsapp_webhook_router
 from app.core.config import settings
 from app.core.database import engine
@@ -88,6 +91,7 @@ app.include_router(playbook_router, prefix="/api/v1")
 app.include_router(copilot_router, prefix="/api/v1")
 app.include_router(knowledge_import_router, prefix="/api/v1")
 app.include_router(agent_setup_router, prefix="/api/v1")
+app.include_router(lead_imports_router, prefix="/api/v1")  # before /leads/{id}
 app.include_router(leads_router, prefix="/api/v1")
 app.include_router(meetings_router, prefix="/api/v1")
 app.include_router(google_integrations_router, prefix="/api/v1")
@@ -100,6 +104,8 @@ app.include_router(agents_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(settings_router, prefix="/api/v1")
 app.include_router(campaigns_router, prefix="/api/v1")
-app.include_router(twilio_webhook_router)
+app.include_router(messaging_router, prefix="/api/v1")
+app.include_router(broadcasts_router, prefix="/api/v1")
+app.include_router(automations_router, prefix="/api/v1")
 app.include_router(whatsapp_webhook_router)
 app.include_router(instagram_webhook_router)

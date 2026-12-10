@@ -10,9 +10,15 @@ from app.core.database import async_session_factory
 from app.core.logging import logger
 from app.jobs.handlers import (
     handle_instagram_message_job,
-    handle_twilio_message_job,
     handle_whatsapp_message_job,
     handle_whatsapp_status_job,
+)
+from app.jobs.phase3 import (
+    handle_automation_step,
+    handle_broadcast_dispatch,
+    handle_import_parse,
+    handle_import_run,
+    scheduler_tick,
 )
 from app.jobs.types import JobType
 from app.models.background_job import BackgroundJob
@@ -36,8 +42,13 @@ class BackgroundWorker:
         self._running = True
         logger.info("Starting background worker '%s' (poll interval: %ss)...", self.worker_id, self.poll_interval)
 
+        loop = asyncio.get_running_loop()
+        next_tick = 0.0
         while self._running:
             try:
+                if loop.time() >= next_tick:
+                    next_tick = loop.time() + settings.SCHEDULER_TICK_SECONDS
+                    await scheduler_tick()
                 job_processed = await self._process_next_job()
                 if not job_processed:
                     await asyncio.sleep(self.poll_interval)
@@ -87,15 +98,16 @@ class BackgroundWorker:
                     await handle_whatsapp_message_job(session, payload)
                 elif job_type in [JobType.PROCESS_INSTAGRAM_MESSAGE, "PROCESS_INSTAGRAM_MESSAGE"]:
                     await handle_instagram_message_job(session, payload)
-                elif job_type in [
-                    JobType.PROCESS_TWILIO_MESSAGE,
-                    JobType.PROCESS_MESSAGE,
-                    "PROCESS_TWILIO_MESSAGE",
-                    "PROCESS_MESSAGE",
-                ]:
-                    await handle_twilio_message_job(session, payload)
                 elif job_type in [JobType.PROCESS_WHATSAPP_STATUS, "PROCESS_WHATSAPP_STATUS"]:
                     await handle_whatsapp_status_job(session, payload)
+                elif job_type == JobType.LEAD_IMPORT_PARSE:
+                    await handle_import_parse(session, payload)
+                elif job_type == JobType.LEAD_IMPORT_RUN:
+                    await handle_import_run(session, payload)
+                elif job_type == JobType.BROADCAST_DISPATCH:
+                    await handle_broadcast_dispatch(session, payload)
+                elif job_type == JobType.AUTOMATION_RUN_STEP:
+                    await handle_automation_step(session, payload)
                 else:
                     logger.warning("Unrecognized job type: %s", job_type)
 

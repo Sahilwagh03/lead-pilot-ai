@@ -6,6 +6,7 @@ import type {
   AIUsageMetrics,
   DashboardOverview,
   GroupCount,
+  WhatsAppUsage,
 } from "@/types/api";
 
 export function useDashboardOverview() {
@@ -49,6 +50,21 @@ export function useLeadTemperatureBreakdown() {
         { params: { organization_id: activeOrgId } }
       );
       return data.items;
+    },
+  });
+}
+
+export function useWhatsAppUsage() {
+  const { activeOrgId } = useAuth();
+  return useQuery({
+    queryKey: [...QUERY_KEYS.DASHBOARD_WHATSAPP_USAGE, activeOrgId],
+    enabled: Boolean(activeOrgId),
+    queryFn: async () => {
+      const { data } = await apiClient.get<WhatsAppUsage>(
+        API_ENDPOINTS.DASHBOARD.WHATSAPP_USAGE,
+        { params: { organization_id: activeOrgId } }
+      );
+      return data;
     },
   });
 }

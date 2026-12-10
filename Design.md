@@ -21,7 +21,7 @@ LeadPilot is a containerized full-stack system orchestrated by [docker-compose.y
 sequenceDiagram
     autonumber
     participant User as Customer (WA / IG)
-    participant Meta as Meta Cloud / IG / Twilio
+    participant Meta as Meta Cloud / IG
     participant API as FastAPI Webhook
     participant DB as PostgreSQL
     participant Worker as BackgroundWorker
@@ -134,7 +134,6 @@ erDiagram
 ### Webhooks (Public, Signature-Verified)
 - `GET /webhooks/whatsapp` / `POST /webhooks/whatsapp` — Meta WhatsApp Cloud verification & events
 - `GET /webhooks/instagram` / `POST /webhooks/instagram` — Meta Instagram DM & Message Request verification & events
-- `POST /webhooks/twilio/whatsapp` / `POST /webhooks/twilio/status` — Twilio WhatsApp webhook & delivery status callbacks
 
 ### REST API (`/api/v1`)
 - **Health & Auth:** `GET /health`, `POST /auth/login`, `POST /auth/register`, `POST /auth/refresh`, `POST /auth/logout`, `POST /auth/change-password`, `GET /auth/me`
@@ -160,7 +159,7 @@ Defined in [backend/app/core/config.py](file:///c:/sahil/leadpilot/backend/app/c
 | **App & Database** | `APP_NAME`, `APP_ENV`, `DEBUG`, `PORT`, `HOST`, `DATABASE_URL`, `DATABASE_POOL_SIZE`, `DATABASE_MAX_OVERFLOW`, `DATABASE_POOL_TIMEOUT`, `CORS_ORIGINS`, `FRONTEND_URL` |
 | **Security (JWT)** | `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRE_DAYS` |
 | **AI (Gemini)** | `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_ENABLED`, `AI_CONTEXT_ENGINE` (`v1`/`v2`), `AI_MAX_HISTORY_MESSAGES`, `AI_MAX_OUTPUT_TOKENS`, `AI_TEMPERATURE` |
-| **WhatsApp (Meta / Twilio)** | `MESSAGING_PROVIDER`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_GRAPH_API_VERSION`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_VERIFY_TOKEN`, `TWILIO_*` |
+| **WhatsApp (Meta)** | `MESSAGING_PROVIDER`, `META_APP_ID`, `META_APP_SECRET`, `META_REDIRECT_URI`, `META_GRAPH_API_VERSION`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_VERIFY_TOKEN` |
 | **Instagram (Unified Login)** | `INSTAGRAM_LOGIN_CONFIG_ID`, `INSTAGRAM_REDIRECT_URI`, `INSTAGRAM_VERIFY_TOKEN`, `INSTAGRAM_GRAPH_API_VERSION` |
 | **Google Meet** | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` |
 | **Worker & Policies** | `DEFAULT_TIMEZONE`, `CUSTOMER_SERVICE_WINDOW_HOURS` (24), `CTWA_SERVICE_WINDOW_HOURS` (72), `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_MAX_CONCURRENT_JOBS`, `WORKER_JOB_LOCK_TIMEOUT_SECONDS`, `WORKER_MAX_RETRIES` |

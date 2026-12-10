@@ -82,6 +82,7 @@ export const API_ENDPOINTS = {
     LEAD_STATUS: "/dashboard/lead-status",
     LEAD_TEMPERATURE: "/dashboard/lead-temperature",
     AI_USAGE: "/dashboard/ai-usage",
+    WHATSAPP_USAGE: "/dashboard/whatsapp-usage",
   },
   LEADS: {
     LIST: "/leads",
@@ -152,6 +153,7 @@ export const QUERY_KEYS = {
   DASHBOARD_STATUS: ["dashboard", "lead-status"] as const,
   DASHBOARD_TEMPERATURE: ["dashboard", "lead-temperature"] as const,
   DASHBOARD_AI_USAGE: ["dashboard", "ai-usage"] as const,
+  DASHBOARD_WHATSAPP_USAGE: ["dashboard", "whatsapp-usage"] as const,
   LEADS: (filters?: Record<string, unknown>) => ["leads", filters ?? {}] as const,
   LEAD_DETAIL: (id: string) => ["leads", id] as const,
   CONVERSATIONS: (filters?: Record<string, unknown>) =>

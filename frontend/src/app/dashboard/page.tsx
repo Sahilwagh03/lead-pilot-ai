@@ -33,6 +33,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { WhatsAppSpendCard } from "@/components/messaging/whatsapp-spend-card";
 import { getStatusColorClass, getTemperatureColorClass } from "@/utils/formatters";
 
 export default function DashboardOverviewPage() {
@@ -48,9 +49,9 @@ export default function DashboardOverviewPage() {
   const sourcePlaybook = playbook?.active_version ?? playbook?.draft_version;
   const hasKnowledgeOrServices = Boolean(
     (sourcePlaybook?.services_and_pricing?.length ?? 0) > 0 ||
-      (sourcePlaybook?.additional_knowledge?.trim().length ?? 0) > 0 ||
-      (sourcePlaybook?.company_profile?.description?.trim().length ?? 0) > 0 ||
-      (sourcePlaybook?.business_policies?.length ?? 0) > 0
+    (sourcePlaybook?.additional_knowledge?.trim().length ?? 0) > 0 ||
+    (sourcePlaybook?.company_profile?.description?.trim().length ?? 0) > 0 ||
+    (sourcePlaybook?.business_policies?.length ?? 0) > 0
   );
 
   const checklistItems = [
@@ -199,8 +200,7 @@ export default function DashboardOverviewPage() {
           );
         })}
       </div>
-
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {/* Active Playbook Status */}
         <Card className="border-primary/20 bg-gradient-to-br from-[#0052D4]/10 via-transparent to-[#1A7BFF]/5">
           <CardHeader>
@@ -273,7 +273,7 @@ export default function DashboardOverviewPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {(!temps || temps.length === 0) &&
-            (!statuses || statuses.length === 0) ? (
+              (!statuses || statuses.length === 0) ? (
               <div className="flex flex-col items-center justify-center py-6 text-center text-xs text-muted-foreground">
                 <p className="font-medium text-foreground/80">No data yet</p>
                 <p className="mt-1">
@@ -365,6 +365,8 @@ export default function DashboardOverviewPage() {
             </div>
           </CardContent>
         </Card>
+
+        <WhatsAppSpendCard />
       </div>
     </div>
   );

@@ -17,6 +17,7 @@ from app.schemas.dashboard import (
     LeadStatusBreakdownResponse,
     LeadTemperatureBreakdownResponse,
     ServiceInterestsBreakdownResponse,
+    WhatsAppUsageResponse,
 )
 from app.services.analytics.analytics_service import AnalyticsService
 
@@ -117,3 +118,15 @@ async def get_ai_usage(
     org_scope = await resolve_org_scope(organization_id, current_user, session)
     analytics = AnalyticsService(session, organization_id=org_scope)
     return await analytics.get_ai_usage_metrics()
+
+
+@router.get("/whatsapp-usage", response_model=WhatsAppUsageResponse)
+async def get_whatsapp_usage(
+    organization_id: uuid.UUID | None = Query(None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(require_authenticated),
+) -> WhatsAppUsageResponse:
+    """Sent WhatsApp messages by Meta pricing category, for the spend estimate."""
+    org_scope = await resolve_org_scope(organization_id, current_user, session)
+    analytics = AnalyticsService(session, organization_id=org_scope)
+    return await analytics.get_whatsapp_usage()

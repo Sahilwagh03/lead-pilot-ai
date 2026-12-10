@@ -217,6 +217,7 @@ export interface MetaTemplate {
   category: string;
   language: string;
   rejected_reason: string | null;
+  header_format?: "NONE" | "TEXT" | "IMAGE" | "VIDEO" | "DOCUMENT";
   header_text: string | null;
   body_text: string;
   footer_text: string | null;

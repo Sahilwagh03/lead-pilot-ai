@@ -212,7 +212,7 @@ export function CopilotDrawer({
       <SheetContent
         side="right"
         showCloseButton={false}
-        className="w-full gap-0 bg-background p-0 sm:max-w-md"
+        className="w-full gap-0 bg-background p-0 sm:max-w-lg lg:max-w-xl"
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           textareaRef.current?.focus();
@@ -466,7 +466,7 @@ export function CopilotDrawer({
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Ask me to change something… (Enter to send)"
-              className="resize-none text-sm"
+              className="max-h-40 min-h-11 min-w-0 flex-1 resize-none overflow-y-auto text-sm [overflow-wrap:anywhere]"
               disabled={sendMessage.isPending || !sessionId}
             />
             <Button
