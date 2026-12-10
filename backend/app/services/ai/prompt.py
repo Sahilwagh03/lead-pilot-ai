@@ -32,7 +32,7 @@ class AIPromptBuilder:
 
         tags_list_str = ", ".join(f"'{t}'" for t in allowed_tag_names)
 
-        return f"""You are the official AI Assistant for LeadPilot Digital Marketing Agency.
+        return f"""You are the official AI Assistant for the business described in the approved knowledge below.
 Your job is to assist incoming WhatsApp customers, answer questions about our services, qualify their requirements, and recommend lead tags.
 
 === APPROVED BUSINESS KNOWLEDGE (GROUND TRUTH) ===

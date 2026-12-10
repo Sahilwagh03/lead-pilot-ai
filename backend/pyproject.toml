@@ -2,7 +2,7 @@
 name = "leadpilot-backend"
 version = "0.1.0"
 description = "Production-ready WhatsApp AI Lead Management and CRM System backend"
-authors = [{ name = "LeadPilot Architect" }]
+authors = [{ name = "LeadFlow AI Team" }]
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

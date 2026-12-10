@@ -1,4 +1,4 @@
-"""Database seed script for LeadPilot WhatsApp AI Lead CRM."""
+"""Database seed script for LeadFlow AI WhatsApp Lead CRM."""
 
 import asyncio
 import os
@@ -91,9 +91,9 @@ async def seed():
             (
                 KnowledgeCategory.BUSINESS_INFO,
                 "Company Overview",
-                "Who is LeadPilot and what do you do?",
-                "LeadPilot is a premier performance marketing and web development agency helping Indian businesses generate qualified leads and scale online sales.",
-                "LeadPilot is a performance marketing agency specializing in Meta Ads, Google Ads, SEO, and custom Next.js/WordPress websites for SMEs and growing businesses.",
+                "Who is LeadFlow Digital and what do you do?",
+                "LeadFlow Digital is a premier performance marketing and web development agency helping Indian businesses generate qualified leads and scale online sales.",
+                "LeadFlow Digital is a performance marketing agency specializing in Meta Ads, Google Ads, SEO, and custom Next.js/WordPress websites for SMEs and growing businesses.",
                 "en",
             ),
             (

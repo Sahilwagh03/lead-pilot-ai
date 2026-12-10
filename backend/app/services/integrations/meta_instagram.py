@@ -256,7 +256,7 @@ class MetaInstagramService:
                     pass
 
                 raise BadRequestException(
-                    "No Instagram professional account was shared with LeadPilot. In the Meta login "
+                    "No Instagram professional account was shared with LeadFlow AI. In the Meta login "
                     "window, select your business portfolio and an Instagram account (Business or "
                     "Creator) that has been added to that portfolio in Meta Business Suite."
                 )

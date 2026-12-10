@@ -1,7 +1,7 @@
 # Lead Lifecycle & State Machine Specification
 
 ## 1. Overview
-The LeadPilot system enforces an independent separation between **Lead Status** (business workflow progress) and **Lead Temperature** (urgency and intent score).
+The LeadFlow AI system enforces an independent separation between **Lead Status** (business workflow progress) and **Lead Temperature** (urgency and intent score).
 
 ---
 

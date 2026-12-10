@@ -1,8 +1,8 @@
-# Product.md — LeadFlow AI (LeadPilot)
+# Product.md — LeadFlow AI
 
 ## 1. Product Vision & Overview
 
-**LeadFlow AI (LeadPilot)** is a multi-tenant, AI-powered conversational Lead Management & CRM platform built for digital marketing agencies and growth-focused businesses. It connects **WhatsApp Business** and **Instagram Business (DMs & Message Requests)** to a business-grounded **Google Gemini AI agent**, enabling workspaces to:
+**LeadFlow AI** is a multi-tenant, AI-powered conversational Lead Management & CRM platform built for digital marketing agencies and growth-focused businesses. It connects **WhatsApp Business** and **Instagram Business (DMs & Message Requests)** to a business-grounded **Google Gemini AI agent**, enabling workspaces to:
 - Respond immediately in **English, Hindi, or Hinglish** (mirroring the lead's exact language and script).
 - Qualify leads naturally without interrogation, showcase relevant **portfolio/past work** links, and auto-book **Google Meet** discovery calls.
 - Score and classify leads deterministically (`HOT`, `WARM`, `COLD`), apply allowlisted tags, and track Meta Click-to-WhatsApp Ad (CTWA) attribution.
@@ -12,7 +12,7 @@
 
 ## 2. User Roles & RBAC Permissions Matrix
 
-LeadPilot supports platform-level `UserRole` (`ADMIN` = SuperAdmin across workspaces) and per-organization `OrganizationRole` (`OWNER`, `ADMIN`, `MANAGER`, `AGENT`) plus custom organization roles (`roles` / `permissions` tables).
+LeadFlow AI supports platform-level `UserRole` (`ADMIN` = SuperAdmin across workspaces) and per-organization `OrganizationRole` (`OWNER`, `ADMIN`, `MANAGER`, `AGENT`) plus custom organization roles (`roles` / `permissions` tables).
 
 ### Built-in Permissions ([rbac/service.py](file:///c:/sahil/leadpilot/backend/app/services/rbac/service.py))
 

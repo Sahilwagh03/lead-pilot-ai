@@ -1,7 +1,7 @@
 # Database Architecture & Entity-Relationship Schema
 
 ## 1. Overview
-The LeadPilot WhatsApp AI Lead CRM backend utilizes a normalized PostgreSQL relational database. All entity primary keys use UUIDs (version 4) for distributed safety and clean external API contracts. All timestamps are timezone-aware UTC (`TIMESTAMP WITH TIME ZONE`).
+The LeadFlow AI WhatsApp Lead CRM backend utilizes a normalized PostgreSQL relational database. All entity primary keys use UUIDs (version 4) for distributed safety and clean external API contracts. All timestamps are timezone-aware UTC (`TIMESTAMP WITH TIME ZONE`).
 
 ---
 
