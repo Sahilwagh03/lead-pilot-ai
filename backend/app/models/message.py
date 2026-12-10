@@ -23,6 +23,7 @@ class SenderType(str, enum.Enum):
     HUMAN_AGENT = "HUMAN_AGENT"
     BUSINESS_APP = "BUSINESS_APP"
     SYSTEM = "SYSTEM"
+    AUTOMATION = "AUTOMATION"  # broadcast campaigns and follow-up sequences
 
 
 class MessageType(str, enum.Enum):
@@ -115,5 +116,9 @@ class Message(Base, UUIDMixin):
         nullable=False,
         index=True,
     )
+
+    # CAMPAIGN | AUTOMATION, with the campaign or enrollment id
+    origin_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    origin_id: Mapped[uuid.UUID | None] = mapped_column(GUID, nullable=True, index=True)
 
     conversation = relationship("Conversation", back_populates="messages")

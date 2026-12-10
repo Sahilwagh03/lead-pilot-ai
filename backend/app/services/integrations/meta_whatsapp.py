@@ -560,14 +560,17 @@ class MetaWhatsAppService:
     def _normalize_template(raw: dict[str, Any]) -> dict[str, Any]:
         components = raw.get("components") or []
         header_text: str | None = None
+        header_format = "NONE"
         body_text = ""
         footer_text: str | None = None
         buttons: list[dict[str, Any]] = []
 
         for comp in components:
             ctype = str(comp.get("type", "")).upper()
-            if ctype == "HEADER" and comp.get("text"):
-                header_text = str(comp["text"])
+            if ctype == "HEADER":
+                header_format = str(comp.get("format") or "TEXT").upper()
+                if comp.get("text"):
+                    header_text = str(comp["text"])
             elif ctype == "BODY" and comp.get("text"):
                 body_text = str(comp["text"])
             elif ctype == "FOOTER" and comp.get("text"):
@@ -586,6 +589,7 @@ class MetaWhatsAppService:
             "category": str(raw.get("category", "UTILITY")),
             "language": str(raw.get("language", "en")),
             "rejected_reason": raw.get("rejected_reason"),
+            "header_format": header_format,
             "header_text": header_text,
             "body_text": body_text,
             "footer_text": footer_text,

@@ -10,6 +10,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from app.core.database import async_session_factory
 from app.core.logging import logger, setup_logging
 from app.core.security import hash_password
+import uuid
+
 from app.models.knowledge import KnowledgeCategory, KnowledgeEntry
 from app.models.tag import Tag, TagCategory
 from app.models.user import User, UserRole
@@ -17,6 +19,8 @@ from app.repositories.knowledge_repository import KnowledgeRepository
 from app.repositories.settings_repository import SettingsRepository
 from app.repositories.tag_repository import TagRepository
 from app.repositories.user_repository import UserRepository
+
+DEFAULT_ORG_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 
 async def seed():
@@ -129,12 +133,16 @@ async def seed():
         for cat, title, q, a, content, lang in starter_knowledge:
             existing = (
                 await session.execute(
-                    KnowledgeEntry.__table__.select().where(KnowledgeEntry.title == title)
+                    KnowledgeEntry.__table__.select().where(
+                        KnowledgeEntry.title == title,
+                        KnowledgeEntry.organization_id == DEFAULT_ORG_ID,
+                    )
                 )
             ).scalars().first()
 
             if not existing:
                 ke = KnowledgeEntry(
+                    organization_id=DEFAULT_ORG_ID,
                     category=cat,
                     title=title,
                     question=q,

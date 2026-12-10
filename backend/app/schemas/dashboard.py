@@ -68,3 +68,16 @@ class AIUsageMetricsResponse(BaseModel):
     total_estimated_cost_usd: float = 0.0
     average_latency_seconds: float = 0.0
     model: str
+
+
+class WhatsAppUsageResponse(BaseModel):
+    """Delivered outbound WhatsApp messages. The four categories count only charged ones."""
+
+    marketing: int = 0
+    utility: int = 0
+    authentication: int = 0
+    service: int = 0
+    # Not charged: the first 1,000 service messages each month, and anything in a
+    # Click-to-WhatsApp free entry point window.
+    free_service_tier: int = 0
+    free_entry_point: int = 0

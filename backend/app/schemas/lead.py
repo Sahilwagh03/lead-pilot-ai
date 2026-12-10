@@ -35,6 +35,11 @@ class LeadResponse(LeadBase):
     whatsapp_contact_id: str | None = None
     instagram_user_id: str | None = None
     instagram_username: str | None = None
+    marketing_opt_out_at: datetime | None = None
+    marketing_opt_out_source: str | None = None
+    consent_source: str | None = None
+    consent_at: datetime | None = None
+    custom_fields: dict[str, Any] = Field(default_factory=dict)
     first_contact_at: datetime
     last_contact_at: datetime
     last_customer_message_at: datetime | None = None

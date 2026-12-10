@@ -1,10 +1,30 @@
 # Implementation Plan: Broadcast Campaigns + Follow-Up Sequences (Roadmap Phase 3)
 
-> Status: **Plan for review.** Nothing implemented yet.
+> Status: **Implemented (M1–M8)** on branch `feat/broadcasts-followups`. See *Implementation status* below.
 > Builds on: `Product.md`, `Design.md`, `docs/MESSAGE_STATE_MACHINE.md`, `docs/DATABASE_SCHEMA.md`.
 > Order: **Part 0 (shared foundations)** → **Part C (Lead import)** → **Part A (Broadcasts)** → **Part B (Follow-up sequences)**.
 > Revision 2: quiet hours are optional and **off by default**; restaurant use cases added; new **Part C: import leads from Excel/CSV, documents or links, with AI**, plus an AI campaign assistant.
 > Revision 3: **media headers are in v1** (food photos, offer posters, menu PDFs, short videos) for campaigns and follow-ups (§0.10).
+
+---
+
+## Implementation status
+
+| Milestone | What shipped | Where |
+|---|---|---|
+| M1 Foundations | Opt-out/consent, per-workspace lead identity, custom fields, message origin, messaging settings, media library, STOP/START keywords, Meta 131050 auto opt-out, scheduler tick | migration 017, `services/messaging/*`, `api/v1/messaging.py`, Settings → Messaging |
+| M2 Import backend | Excel/CSV/DOCX/PDF/TXT parsing, Google Sheets/Docs/Drive/Dropbox links (SSRF-safe), AI column mapping with rule fallback, AI contact extraction from text (phones must appear in the source), validation, batched import with tags + consent attestation, 30-day row retention | migration 018, `services/imports/*`, `api/v1/lead_imports.py` |
+| M3 Import UI | Upload / link / paste, column review, problem rows + CSV, consent checkbox, "send a campaign to this list" | `/dashboard/leads/import` |
+| M4 Broadcast backend | Audience filters (tags, status, temperature, import list, custom fields), recipient snapshot, throttled batch dispatch, quiet hours, daily cap, per-lead frequency cap, retries, auto-pause on high failure, delivery/read/reply tracking, AI campaign assistant, test send, scheduling | migration 019, `services/broadcasts/*`, `api/v1/broadcasts.py` |
+| M5 Broadcast UI | List, draft editor with AI "describe your campaign", template + media + variables + live preview, launch/schedule dialog, results with filters and CSV | `/dashboard/broadcasts`, `/dashboard/broadcasts/view?id=` |
+| M6 Automation backend | Triggers NO_REPLY, MEETING_BOOKED (incl. reminders before start), STATUS_CHANGED, CUSTOM_DATE (birthdays), MANUAL; text / template / text-or-template steps; exits on reply, status, meeting, opt-out; old `followup_jobs` removed | migration 020, `services/automations/engine.py`, `api/v1/automations.py` |
+| M7 Automation UI | Sequence list with on/off, 4 recipes, editor, enrollments, add leads by hand | `/dashboard/automations` |
+| M8 Tests | 41 unit tests for the new code; full suite 105 pass (2 pre-existing environment failures) | `tests/unit/test_messaging_foundations.py`, `tests/unit/test_phase3.py` |
+
+**Turning it on.** Features are off by default. Set in `backend/.env`, then recreate the containers (`docker compose up -d --build api worker frontend`):
+`LEAD_IMPORT_ENABLED=true`, `BROADCASTS_ENABLED=true`, `AUTOMATIONS_ENABLED=true`. Run `alembic upgrade head` (017–020). `openpyxl` was added to `pyproject.toml`, so the API/worker images must be rebuilt.
+
+**Deviations from the plan.** Defaults were used for the open questions (reply handling = AI, launch = owner/admin, editors = owner/admin/manager, daily cap 1000, frequency cap 2 per 7 days). Step delays are measured from the trigger time (not from the previous step). The 250-recipient first-send cap was not added; the daily cap covers it.
 
 ---
 

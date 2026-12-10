@@ -48,7 +48,7 @@ export interface Organization {
 export interface WhatsAppChannel {
   id: string;
   organization_id: string;
-  provider: "META_CLOUD" | "TWILIO";
+  provider: "META_CLOUD";
   phone_number_id: string;
   waba_id?: string | null;
   display_phone_number?: string | null;
@@ -298,6 +298,18 @@ export interface GroupCount {
   percentage: number;
 }
 
+/** Delivered WhatsApp messages. The four categories count only charged ones. */
+export interface WhatsAppUsage {
+  marketing: number;
+  utility: number;
+  authentication: number;
+  service: number;
+  /** First 1,000 service messages each month. */
+  free_service_tier: number;
+  /** Sent in a Click-to-WhatsApp free entry point window. */
+  free_entry_point: number;
+}
+
 export interface AIUsageMetrics {
   total_ai_runs: number;
   total_input_tokens: number;
@@ -337,6 +349,11 @@ export interface Lead {
   last_contact_at: string;
   last_customer_message_at?: string | null;
   last_agent_message_at?: string | null;
+  marketing_opt_out_at?: string | null;
+  marketing_opt_out_source?: string | null;
+  consent_source?: string | null;
+  consent_at?: string | null;
+  custom_fields?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }

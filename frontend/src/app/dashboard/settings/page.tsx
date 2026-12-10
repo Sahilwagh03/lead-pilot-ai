@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { WEBHOOK_URLS } from "@/constants";
 import { useAuth } from "@/context/auth-context";
 import { InstagramConnectorCard } from "@/components/integrations/instagram-connector-card";
+import { MessagingSettingsCard } from "@/components/messaging/messaging-settings-card";
 import {
   useConnectGoogleMeet,
   useDisconnectGoogleMeet,
@@ -254,11 +255,19 @@ export default function SettingsPage() {
             <Video className="h-4 w-4" />
             <span>Integrations</span>
           </TabsTrigger>
+          <TabsTrigger value="messaging" className="gap-2">
+            <Send className="h-4 w-4" />
+            <span>Messaging</span>
+          </TabsTrigger>
           <TabsTrigger value="security" className="gap-2">
             <KeyRound className="h-4 w-4" />
             <span>Security &amp; Password</span>
           </TabsTrigger>
         </TabsList>
+
+        <TabsContent value="messaging" className="space-y-6">
+          <MessagingSettingsCard />
+        </TabsContent>
 
         {/* General & Danger Zone */}
         <TabsContent value="general" className="space-y-6">

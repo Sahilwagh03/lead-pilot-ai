@@ -36,17 +36,8 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    # Messaging Provider Selection ("meta" or "twilio")
+    # Messaging Provider Selection ("meta" or "mock")
     MESSAGING_PROVIDER: str = "meta"
-
-    # Twilio Programmable Messaging (WhatsApp)
-    TWILIO_ACCOUNT_SID: str = "mock_twilio_account_sid_32_characters"
-    TWILIO_AUTH_TOKEN: str = "mock_twilio_auth_token_32_characters"
-    TWILIO_WHATSAPP_FROM: str = "whatsapp:+14155238886"
-    TWILIO_MESSAGING_SERVICE_SID: str | None = None
-    TWILIO_STATUS_CALLBACK_URL: str | None = None
-    TWILIO_WEBHOOK_BASE_URL: str | None = None
-    TWILIO_USE_SANDBOX: bool = True
 
     # Meta WhatsApp Cloud API (Alternative Provider)
     WHATSAPP_ACCESS_TOKEN: str = "mock_whatsapp_access_token"
@@ -74,6 +65,23 @@ class Settings(BaseSettings):
     COPILOT_ENABLED: bool = True
     COPILOT_MODEL: str | None = None  # defaults to GEMINI_MODEL if None
     COPILOT_PREVIEW_RATE_LIMIT: int = 20  # previews per hour per org
+
+    # Phase 3: campaigns, follow-ups, lead import (feature flags + limits)
+    BROADCASTS_ENABLED: bool = False
+    AUTOMATIONS_ENABLED: bool = False
+    LEAD_IMPORT_ENABLED: bool = False
+    SCHEDULER_TICK_SECONDS: int = 30
+    BROADCAST_BATCH_SIZE: int = 25
+    BROADCAST_MAX_RATE_PER_SECOND: int = 40
+    AUTOMATION_MAX_STEPS: int = 5
+    CAMPAIGN_REPLY_ATTRIBUTION_HOURS: int = 72
+    LEAD_IMPORT_MAX_FILE_MB: int = 10
+    LEAD_IMPORT_ROW_RETENTION_DAYS: int = 30
+    MEDIA_MAX_IMAGE_MB: int = 5
+    MEDIA_MAX_VIDEO_MB: int = 16
+    MEDIA_MAX_DOCUMENT_MB: int = 10
+    MEDIA_MAX_TOTAL_MB_PER_ORG: int = 500
+    MEDIA_META_ID_MAX_AGE_DAYS: int = 25  # Meta keeps uploaded media ~30 days
 
     # Google Calendar & Meet OAuth Integration
     GOOGLE_CLIENT_ID: str = ""

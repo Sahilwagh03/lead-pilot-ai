@@ -1,6 +1,6 @@
-# LeadFlow AI — Production-Ready WhatsApp AI Lead Management Backend (Twilio Integration)
+# LeadFlow AI — Production-Ready WhatsApp AI Lead Management Backend
 
-A high-performance, modular backend built with **FastAPI**, **Twilio WhatsApp API**, **SQLAlchemy 2.0 (Async)**, **PostgreSQL 17**, **Google Gemini GenAI**, and **Pydantic v2**.
+A high-performance, modular backend built with **FastAPI**, **Meta WhatsApp Cloud API**, **SQLAlchemy 2.0 (Async)**, **PostgreSQL 17**, **Google Gemini GenAI**, and **Pydantic v2**.
 
 Designed for digital marketing agencies running Meta Click-to-WhatsApp advertising campaigns to automatically qualify leads, answer customer questions in English/Hindi/Hinglish, compute deterministic lead scores, assign approved tags, and provide a comprehensive REST API for custom Next.js CRM dashboards.
 
@@ -12,15 +12,15 @@ Designed for digital marketing agencies running Meta Click-to-WhatsApp advertisi
 Meta Click-to-WhatsApp Ad / Organic Inquiry
                  │
                  ▼
-Twilio WhatsApp Platform (Sandbox or Production Sender)
-                 │  (HTTP POST Form-encoded Webhook)
+Meta WhatsApp Cloud API / Instagram Messaging
+                 │  (HTTP POST JSON Webhook)
                  ▼
-FastAPI Webhook Service (/webhooks/twilio/whatsapp)
-   ├─ X-Twilio-Signature Validation (RequestValidator)
+FastAPI Webhook Service (/webhooks/whatsapp, /webhooks/instagram)
+   ├─ X-Hub-Signature-256 Validation (META_APP_SECRET)
    ├─ Event Deduplication (webhook_events table)
    ├─ Lead & Conversation Upsert
    ├─ Message Persistence (messages table)
-   └─ Fast <Response></Response> TwiML Return (<200ms)
+   └─ Fast 200 OK Return (<200ms)
                  │
                  ▼ (Durable Enqueue)
 PostgreSQL Background Job Queue (background_jobs table)
@@ -35,13 +35,13 @@ Asynchronous Background Worker (scripts/run_worker.py)
    ├─ Progressive Qualification & Deterministic Scoring
    ├─ Tag Assignment (Approved Allowlist)
    ├─ Pre-Dispatch Race-Condition Guard
-   └─ Outbound Dispatch via TwilioWhatsAppProvider
+   └─ Outbound Dispatch via MetaWhatsAppProvider
                  │
                  ▼
-Twilio Programmable Messaging API (Outbound WhatsApp Reply)
+Meta Graph API (Outbound WhatsApp Reply)
                  │
                  ▼
-Twilio Delivery Status Callbacks (/webhooks/twilio/status)
+Meta Status Webhooks (/webhooks/whatsapp)
    └─ Idempotent Status Updates (sent -> delivered -> read)
 ```
 
@@ -51,13 +51,12 @@ Twilio Delivery Status Callbacks (/webhooks/twilio/status)
 
 ### 1. WhatsApp Provider Abstraction (`WhatsAppProvider`)
 Business logic and conversation workflows are decoupled from provider SDKs using a clean Python `Protocol`:
-- `TwilioWhatsAppProvider`: Production implementation utilizing Twilio Programmable Messaging and Content API.
+- `MetaWhatsAppProvider`: Production implementation using the Meta WhatsApp Cloud API (per-org credentials in `whatsapp_channels`).
 - `MockWhatsAppProvider`: Deterministic in-memory provider for automated tests and local development.
-- Alternative Meta Cloud API fallback maintained for operational flexibility.
 
 ### 2. Robust Webhook Security & Idempotency
-- **Twilio Request Validation**: Authenticates `X-Twilio-Signature` using `RequestValidator`, normalizing for reverse proxies and SSL terminators.
-- **Deduplication**: Inbound `MessageSid` records are registered in `webhook_events`. Duplicates return immediate empty TwiML without reprocessing.
+- **Meta Signature Validation**: Authenticates `X-Hub-Signature-256` with the app secret.
+- **Deduplication**: Inbound message ids are registered in `webhook_events`. Duplicates return 200 immediately without reprocessing.
 
 ### 3. Progressive Qualification & Deterministic Scoring
 - Collects service interest, budget, timeline, location, and callback preference progressively.
@@ -78,7 +77,7 @@ Business logic and conversation workflows are decoupled from provider SDKs using
 ### 5. WhatsApp Messaging Policy Compliance
 - Enforces rolling **24-hour Customer Service Window**.
 - Disallows free-form text messages outside permitted windows.
-- Supports Twilio Content API templates (`HX...`) for authorized re-engagement.
+- Supports approved Meta message templates for authorized re-engagement.
 
 ---
 
@@ -101,8 +100,8 @@ leadflow-ai/
     │   │   │   ├── campaigns.py        # Attribution tracking
     │   │   │   └── settings.py         # Automation settings
     │   │   └── webhooks/
-    │   │       ├── twilio.py           # Twilio inbound & status webhooks
-    │   │       └── whatsapp.py         # Meta Cloud API fallback webhooks
+    │   │       ├── whatsapp.py         # Meta WhatsApp Cloud API webhooks
+    │   │       └── instagram.py        # Instagram messaging webhooks
     │   ├── core/
     │   │   ├── config.py               # Pydantic environment settings
     │   │   ├── database.py             # Async SQLAlchemy engine & session
@@ -111,7 +110,6 @@ leadflow-ai/
     │   ├── models/                     # SQLAlchemy ORM models
     │   ├── repositories/               # Data access layer
     │   ├── services/
-    │   │   ├── twilio/                 # Twilio SDK, messaging, validator
     │   │   ├── ai/                     # Gemini AI conversation engine
     │   │   ├── whatsapp/               # Provider protocol & abstractions
     │   │   ├── qualification/          # Scoring & tagging orchestrator
@@ -132,7 +130,7 @@ leadflow-ai/
 ### Prerequisites
 - Python 3.12+ (or 3.13)
 - Docker & Docker Compose
-- Twilio Account (for Sandbox or live sender)
+- Meta developer app with WhatsApp Cloud API access
 - Google Gemini API Key
 
 ### 1. Configure Environment
@@ -143,10 +141,11 @@ cp backend/.env.example backend/.env
 
 Key environment variables:
 ```env
-TWILIO_ACCOUNT_SID=your_twilio_account_sid
-TWILIO_AUTH_TOKEN=your_twilio_auth_token
-TWILIO_WHATSAPP_FROM=whatsapp:+14155238886
-TWILIO_USE_SANDBOX=true
+MESSAGING_PROVIDER=meta
+WHATSAPP_ACCESS_TOKEN=your_whatsapp_access_token
+WHATSAPP_PHONE_NUMBER_ID=your_phone_number_id
+WHATSAPP_VERIFY_TOKEN=your_verify_token
+META_APP_SECRET=your_meta_app_secret
 
 GEMINI_API_KEY=your_gemini_api_key
 GEMINI_MODEL=gemini-2.5-flash
@@ -175,16 +174,14 @@ python scripts/run_worker.py
 
 ---
 
-## 5. Webhook Endpoints & Twilio Setup
+## 5. Webhook Endpoints
 
 | Webhook | Path | Purpose |
 | :--- | :--- | :--- |
-| **Twilio WhatsApp Inbound** | `POST /webhooks/twilio/whatsapp` | Receives customer messages, validates signature, queues AI reply |
-| **Twilio Status Callbacks** | `POST /webhooks/twilio/status` | Receives delivery receipts (`sent`, `delivered`, `read`) |
-
-For comprehensive instructions on setting up Twilio Sandbox and testing with ngrok, see:
-- [Twilio WhatsApp Sandbox Setup Guide](file:///c:/sahil/leadpilot/docs/twilio_sandbox_setup.md)
-- [WhatsApp Coexistence Limitations](file:///c:/sahil/leadpilot/docs/whatsapp_coexistence_twilio.md)
+| **WhatsApp Verification** | `GET /webhooks/whatsapp` | Meta webhook verify-token handshake |
+| **WhatsApp Inbound & Status** | `POST /webhooks/whatsapp` | Receives customer messages and delivery receipts, queues AI reply |
+| **Instagram Verification** | `GET /webhooks/instagram` | Meta webhook verify-token handshake |
+| **Instagram Inbound** | `POST /webhooks/instagram` | Receives Instagram DMs, queues AI reply |
 
 ---
 
@@ -195,9 +192,9 @@ Run the complete test suite:
 pytest
 ```
 
-**Test Suite Coverage (50 Tests, 100% Passing):**
-- **Twilio Integration**: Inbound webhook processing, signature validation, duplicate prevention, media messages, delivery status callbacks, status regression protection.
-- **Worker & Pipeline**: End-to-end inbound message &rarr; Gemini qualification &rarr; lead scoring &rarr; Twilio outbound dispatch.
+**Test Suite Coverage:**
+- **Meta Integration**: Inbound webhook processing, signature validation, duplicate prevention, delivery status handling.
+- **Worker & Pipeline**: End-to-end inbound message &rarr; Gemini qualification &rarr; lead scoring &rarr; Meta outbound dispatch.
 - **Human Handoff & Concurrency**: Mode switching, AI pause/resume, pre-dispatch race condition guard.
 - **Messaging Policies**: 24-hour customer service window enforcement.
 - **Dashboard APIs**: Authentication, Leads CRM, Conversations inbox, Tags catalog, Knowledge grounding, Analytics overview.

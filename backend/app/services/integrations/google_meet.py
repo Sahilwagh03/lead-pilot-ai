@@ -483,6 +483,13 @@ class GoogleMeetService:
         )
         session.add(meeting)
         await session.flush()
+        try:
+            from app.services.automations.engine import on_meeting_booked
+
+            async with session.begin_nested():
+                await on_meeting_booked(session, meeting)
+        except Exception as exc:
+            logger.warning("Automation meeting hook failed for %s: %s", meeting.id, exc)
         return meeting
 
     @classmethod
@@ -506,4 +513,7 @@ class GoogleMeetService:
 
         meeting.status = MeetingStatus.CANCELLED
         await session.flush()
+        from app.services.automations.engine import on_meeting_cancelled
+
+        await on_meeting_cancelled(session, meeting.id)
         return meeting

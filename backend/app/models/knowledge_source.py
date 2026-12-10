@@ -50,7 +50,6 @@ class KnowledgeSource(Base, UUIDMixin, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    file_reference: Mapped[str | None] = mapped_column(String(512), nullable=True)
     original_filename: Mapped[str | None] = mapped_column(String(255), nullable=True)
     mime_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
     extraction_status: Mapped[KnowledgeExtractionStatus] = mapped_column(

@@ -24,7 +24,9 @@ import {
   Shield,
   Sparkles,
   Sun,
+  Send,
   Users,
+  Workflow,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,6 +38,7 @@ import {
 } from "@/hooks/use-organizations";
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { getAvatarColor } from "@/utils/formatters";
 import {
   Dialog,
   DialogContent,
@@ -80,19 +83,46 @@ import {
   SidebarTrigger,
 } from "@/components/ui/sidebar";
 
-const NAV_ITEMS = [
-  { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-  { href: "/dashboard/onboarding", label: "AI Onboarding", icon: Sparkles },
-  { href: "/dashboard/playbook", label: "Business Playbook", icon: BookOpen },
-  { href: "/dashboard/knowledge", label: "Knowledge Base", icon: Database },
-  { href: "/dashboard/leads", label: "Leads Pipeline", icon: Users },
-  { href: "/dashboard/inbox", label: "Live Inbox", icon: MessageSquare },
-  { href: "/dashboard/meetings", label: "Meetings", icon: Calendar },
-  { href: "/dashboard/campaigns", label: "Campaigns", icon: Megaphone },
-  { href: "/dashboard/templates", label: "Templates", icon: FileText },
-  { href: "/dashboard/team", label: "Team & Access", icon: Shield },
-  { href: "/dashboard/settings", label: "Settings", icon: Settings },
+const NAV_GROUPS = [
+  {
+    label: null,
+    items: [{ href: "/dashboard", label: "Overview", icon: LayoutDashboard }],
+  },
+  {
+    label: "Sales",
+    items: [
+      { href: "/dashboard/inbox", label: "Live Inbox", icon: MessageSquare },
+      { href: "/dashboard/leads", label: "Leads Pipeline", icon: Users },
+      { href: "/dashboard/meetings", label: "Meetings", icon: Calendar },
+    ],
+  },
+  {
+    label: "Marketing",
+    items: [
+      { href: "/dashboard/broadcasts", label: "Broadcasts", icon: Send },
+      { href: "/dashboard/automations", label: "Follow-ups", icon: Workflow },
+      { href: "/dashboard/templates", label: "Templates", icon: FileText },
+      { href: "/dashboard/campaigns", label: "Ad Attribution", icon: Megaphone },
+    ],
+  },
+  {
+    label: "AI Agent",
+    items: [
+      { href: "/dashboard/onboarding", label: "AI Onboarding", icon: Sparkles },
+      { href: "/dashboard/playbook", label: "Business Playbook", icon: BookOpen },
+      { href: "/dashboard/knowledge", label: "Knowledge Base", icon: Database },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { href: "/dashboard/team", label: "Team & Access", icon: Shield },
+      { href: "/dashboard/settings", label: "Settings", icon: Settings },
+    ],
+  },
 ];
+
+const NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const {
@@ -298,11 +328,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </SidebarHeader>
 
         <SidebarContent>
-          <SidebarGroup>
-            <SidebarGroupLabel>Platform</SidebarGroupLabel>
+          {NAV_GROUPS.map((group) => (
+          <SidebarGroup key={group.label ?? "home"} className="py-1">
+            {group.label && <SidebarGroupLabel>{group.label}</SidebarGroupLabel>}
             <SidebarGroupContent>
               <SidebarMenu className="gap-1">
-                {NAV_ITEMS.map((item) => {
+                {group.items.map((item) => {
                   const Icon = item.icon;
                   const active =
                     item.href === "/dashboard"
@@ -332,6 +363,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
+          ))}
         </SidebarContent>
 
         <SidebarFooter>
@@ -343,8 +375,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                     size="lg"
                     className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                   >
-                    <Avatar className="h-8 w-8 rounded-lg">
-                      <AvatarFallback className="rounded-lg text-xs">
+                    <Avatar className="h-8 w-8 rounded-lg after:hidden">
+                      <AvatarFallback
+                        className="rounded-lg text-xs font-semibold text-white"
+                        style={{ backgroundColor: getAvatarColor(user?.name) }}
+                      >
                         {initials}
                       </AvatarFallback>
                     </Avatar>

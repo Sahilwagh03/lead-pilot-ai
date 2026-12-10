@@ -26,7 +26,6 @@ class OrganizationRole(str, enum.Enum):
 
 class ChannelProvider(str, enum.Enum):
     META_CLOUD = "META_CLOUD"
-    TWILIO = "TWILIO"
     INSTAGRAM = "INSTAGRAM"
     MOCK = "MOCK"
 
