@@ -1,8 +1,8 @@
-# Design.md — LeadFlow AI (LeadPilot)
+# Design.md — LeadFlow AI
 
 ## 1. System Architecture & Deployment Topology
 
-LeadPilot is a containerized full-stack system orchestrated by [docker-compose.yml](file:///c:/sahil/leadpilot/docker-compose.yml) on a shared bridge network (`leadpilot_leadpilot_net`):
+LeadFlow AI is a containerized full-stack system orchestrated by [docker-compose.yml](file:///c:/sahil/leadpilot/docker-compose.yml) on a shared bridge network (`leadpilot_leadpilot_net`):
 
 | Container | Service | Port | Command / Entrypoint | Purpose |
 |---|---|---|---|---|

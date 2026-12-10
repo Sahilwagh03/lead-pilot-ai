@@ -89,7 +89,7 @@ const SAMPLE_TEMPLATES = [
   },
   {
     label: "Marketing Agency",
-    text: "We are LeadPilot Digital, a performance marketing and Next.js web development agency serving SMBs across India. Website development starts at ₹35,000 and Meta/Google Ads retainers start at ₹25,000/month. Ask what service they need, approximate budget, and target launch date.",
+    text: "We are LeadFlow Digital, a performance marketing and Next.js web development agency serving SMBs across India. Website development starts at ₹35,000 and Meta/Google Ads retainers start at ₹25,000/month. Ask what service they need, approximate budget, and target launch date.",
   },
 ];
 

@@ -1,4 +1,4 @@
-# LeadPilot: Production-Ready WhatsApp AI Lead Management & CRM Backend
+# LeadFlow AI: Production-Ready WhatsApp AI Lead Management & CRM Backend
 
 A high-performance, modular monolithic backend built with **FastAPI**, **SQLAlchemy 2.0 (Async)**, **PostgreSQL**, **Google Gemini GenAI**, and **Meta's Official WhatsApp Cloud API**.
 
@@ -8,7 +8,7 @@ Designed specifically for digital marketing agencies running Meta Click-to-Whats
 
 ## 1. Architecture Overview
 
-LeadPilot is structured as a modular monolith separating web request handling, background job execution, and external integrations behind clean interfaces:
+LeadFlow AI is structured as a modular monolith separating web request handling, background job execution, and external integrations behind clean interfaces:
 
 ```text
                +-------------------------------------------------------+

@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for LeadPilot WhatsApp AI Lead CRM Backend
+# Multi-stage production Dockerfile for LeadFlow AI WhatsApp Lead CRM Backend
 FROM python:3.12-slim AS builder
 
 WORKDIR /app

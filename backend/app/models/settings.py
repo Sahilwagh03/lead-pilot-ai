@@ -62,7 +62,7 @@ class AutomationSetting(Base, UUIDMixin):
     business_info: Mapped[dict[str, Any]] = mapped_column(
         JSON,
         default=lambda: {
-            "company_name": "LeadPilot Marketing",
+            "company_name": "LeadFlow AI",
             "business_hours": "09:00 - 18:00 IST",
             "contact_email": "support@leadpilot.com",
             "contact_phone": "+919876543210",
