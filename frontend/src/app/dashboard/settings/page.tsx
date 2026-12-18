@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import {
+  Bell,
   Building2,
   CheckCircle2,
   ChevronDown,
@@ -21,6 +22,8 @@ import { WEBHOOK_URLS } from "@/constants";
 import { useAuth } from "@/context/auth-context";
 import { InstagramConnectorCard } from "@/components/integrations/instagram-connector-card";
 import { MessagingSettingsCard } from "@/components/messaging/messaging-settings-card";
+import { ApiKeysCard } from "@/components/settings/api-keys-card";
+import { NotificationsCard } from "@/components/settings/notifications-card";
 import {
   useConnectGoogleMeet,
   useDisconnectGoogleMeet,
@@ -65,9 +68,37 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { ResponsiveTabsList, type ResponsiveTabItem } from "@/components/ui/responsive-tabs";
+import { useUrlTab } from "@/hooks/use-url-tab";
+
+const SETTINGS_TAB_VALUES = [
+  "general",
+  "integrations",
+  "messaging",
+  "api-keys",
+  "notifications",
+  "security",
+] as const;
+
+const SETTINGS_TABS: ResponsiveTabItem[] = [
+  { value: "general", label: "General", icon: <Building2 className="h-4 w-4" /> },
+  { value: "integrations", label: "Integrations", icon: <Video className="h-4 w-4" /> },
+  { value: "messaging", label: "Messaging", icon: <Send className="h-4 w-4" /> },
+  { value: "api-keys", label: "API Keys", icon: <KeyRound className="h-4 w-4" /> },
+  { value: "notifications", label: "Notifications", icon: <Bell className="h-4 w-4" /> },
+  { value: "security", label: "Security & Password", icon: <KeyRound className="h-4 w-4" /> },
+];
 
 export default function SettingsPage() {
+  return (
+    <Suspense>
+      <SettingsContent />
+    </Suspense>
+  );
+}
+
+function SettingsContent() {
   const { user, activeOrgId, activeOrganization, isLoading: authLoading } = useAuth();
   const { data: members, isLoading: loadingMembers } = useOrganizationMembers(activeOrgId);
   const { data: playbook, isLoading: loadingPlaybook } = usePlaybook();
@@ -85,7 +116,7 @@ export default function SettingsPage() {
   const disconnectMeta = useDisconnectMetaChannel();
   const sendMetaTest = useSendMetaTestMessage();
 
-  const [activeTab, setActiveTab] = useState("general");
+  const [activeTab, setActiveTab] = useUrlTab(SETTINGS_TAB_VALUES, "general");
 
   // Meta WhatsApp Configuration State
   const [showMetaForm, setShowMetaForm] = useState(false);
@@ -128,11 +159,7 @@ export default function SettingsPage() {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get("tab");
     const googleParam = params.get("google");
-    if (tabParam === "integrations") {
-      setActiveTab("integrations");
-    }
     if (googleParam === "connected") {
       toast.success("Google Calendar & Google Meet connected!");
     } else if (googleParam === "error") {
@@ -246,27 +273,23 @@ export default function SettingsPage() {
       </div>
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-        <TabsList>
-          <TabsTrigger value="general" className="gap-2">
-            <Building2 className="h-4 w-4" />
-            <span>General</span>
-          </TabsTrigger>
-          <TabsTrigger value="integrations" className="gap-2">
-            <Video className="h-4 w-4" />
-            <span>Integrations</span>
-          </TabsTrigger>
-          <TabsTrigger value="messaging" className="gap-2">
-            <Send className="h-4 w-4" />
-            <span>Messaging</span>
-          </TabsTrigger>
-          <TabsTrigger value="security" className="gap-2">
-            <KeyRound className="h-4 w-4" />
-            <span>Security &amp; Password</span>
-          </TabsTrigger>
-        </TabsList>
+        <ResponsiveTabsList
+          items={SETTINGS_TABS}
+          value={activeTab}
+          onValueChange={setActiveTab}
+          ariaLabel="Settings sections"
+        />
 
         <TabsContent value="messaging" className="space-y-6">
           <MessagingSettingsCard />
+        </TabsContent>
+
+        <TabsContent value="api-keys" className="space-y-6">
+          <ApiKeysCard />
+        </TabsContent>
+
+        <TabsContent value="notifications" className="space-y-6">
+          <NotificationsCard />
         </TabsContent>
 
         {/* General & Danger Zone */}

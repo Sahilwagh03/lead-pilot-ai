@@ -67,7 +67,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { ResponsiveTabsList } from "@/components/ui/responsive-tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -512,20 +513,17 @@ export default function OnboardingWizardPage() {
             onValueChange={setKnowledgeTab}
             className="space-y-4"
           >
-            <TabsList className="grid w-full grid-cols-3 max-w-xl">
-              <TabsTrigger value="describe" className="gap-2">
-                <Sparkles className="h-4 w-4" />
-                <span>Describe Business</span>
-              </TabsTrigger>
-              <TabsTrigger value="website" className="gap-2">
-                <Globe className="h-4 w-4" />
-                <span>Import Website</span>
-              </TabsTrigger>
-              <TabsTrigger value="docs" className="gap-2">
-                <FileText className="h-4 w-4" />
-                <span>Upload Docs / Text</span>
-              </TabsTrigger>
-            </TabsList>
+            <ResponsiveTabsList
+              items={[
+                { value: "describe", label: "Describe Business", icon: <Sparkles className="h-4 w-4" /> },
+                { value: "website", label: "Import Website", icon: <Globe className="h-4 w-4" /> },
+                { value: "docs", label: "Upload Docs / Text", icon: <FileText className="h-4 w-4" /> },
+              ]}
+              value={knowledgeTab}
+              onValueChange={setKnowledgeTab}
+              listClassName="md:grid w-full grid-cols-3 max-w-xl"
+              ariaLabel="Knowledge import method"
+            />
 
             <TabsContent value="describe" className="space-y-4">
               <Card>

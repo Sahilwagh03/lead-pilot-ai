@@ -1,5 +1,30 @@
-export const API_BASE_URL =
+const RAW_API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+
+function resolveApiBaseUrl(): string {
+  if (typeof window !== "undefined") {
+    try {
+      const url = new URL(RAW_API_BASE_URL);
+      const isLocalApi =
+        url.hostname === "localhost" || url.hostname === "127.0.0.1";
+      const pageHost = window.location.hostname;
+      const isLocalPage =
+        pageHost === "localhost" || pageHost === "127.0.0.1";
+
+      // When accessed from another device on the LAN (e.g. mobile at 192.168.x.x),
+      // point API requests to the same host rather than the mobile device's localhost.
+      if (isLocalApi && pageHost && !isLocalPage) {
+        url.hostname = pageHost;
+        return url.toString().replace(/\/$/, "");
+      }
+    } catch {
+      // Fall back to raw URL if parsing fails
+    }
+  }
+  return RAW_API_BASE_URL;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 /**
  * Origin of the backend API (scheme + host + port), e.g. "https://api.example.com".
@@ -136,6 +161,17 @@ export const API_ENDPOINTS = {
     DRAFT_STATUS: "/copilot/playbook/draft/status",
     VERSION_DIFF: (versionId: string) => `/copilot/playbook/versions/${versionId}/diff`,
   },
+  NOTIFICATIONS: {
+    LIST: "/notifications",
+    UNREAD_COUNT: "/notifications/unread-count",
+    MARK_READ: (id: string) => `/notifications/${id}/read`,
+    MARK_ALL_READ: "/notifications/read-all",
+    PUSH_SUBSCRIPTIONS: "/notifications/push-subscriptions",
+    PREFERENCES: "/notifications/preferences",
+    STREAM_TICKET: "/notifications/stream-ticket",
+    STREAM: "/notifications/stream",
+    TEST: "/notifications/test",
+  },
 } as const;
 
 export const QUERY_KEYS = {
@@ -159,6 +195,12 @@ export const QUERY_KEYS = {
   CONVERSATIONS: (filters?: Record<string, unknown>) =>
     ["conversations", filters ?? {}] as const,
   CONVERSATION_MESSAGES: (id: string) => ["conversations", id, "messages"] as const,
+  NOTIFICATIONS: (orgId?: string | null) =>
+    ["notifications", orgId ?? "default"] as const,
+  NOTIFICATION_UNREAD_COUNT: (orgId?: string | null) =>
+    ["notifications", "unread-count", orgId ?? "default"] as const,
+  NOTIFICATION_PREFERENCES: (orgId?: string | null) =>
+    ["notifications", "preferences", orgId ?? "default"] as const,
 } as const;
 
 export const LEAD_STATUS_OPTIONS = [

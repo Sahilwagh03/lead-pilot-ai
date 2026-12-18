@@ -317,6 +317,7 @@ export interface AIUsageMetrics {
   total_estimated_cost_usd: number;
   average_latency_seconds: number;
   model: string;
+  provider?: string;
 }
 
 export type LeadStatus =
@@ -406,6 +407,8 @@ export interface Message {
 export interface GoogleIntegrationStatus {
   oauth_configured: boolean;
   connected: boolean;
+  needs_reconnect?: boolean;
+  last_error?: string | null;
   google_email?: string | null;
   calendar_id: string;
   redirect_uri: string;
@@ -610,4 +613,80 @@ export interface InstagramIntegrationStatus {
   redirect_uri: string;
   verify_token: string;
   account?: InstagramAccountInfo | null;
+}
+
+
+// ── Notifications & Web Push ──────────────────────────────────────────────────
+
+export type NotificationType =
+  | "HUMAN_HANDOFF"
+  | "INBOUND_MESSAGE"
+  | "LEAD_CREATED"
+  | "LEAD_QUALIFIED"
+  | "LEAD_STATUS_CHANGED"
+  | "MEETING_SCHEDULED"
+  | "MEETING_CANCELLED"
+  | "BROADCAST_COMPLETED"
+  | "IMPORT_COMPLETED"
+  | "INTEGRATION_ALERT"
+  | "SYSTEM_ALERT";
+
+export type NotificationPriority = "LOW" | "NORMAL" | "HIGH" | "URGENT";
+
+export interface NotificationItem {
+  id: string;
+  organization_id: string;
+  user_id: string;
+  type: NotificationType | string;
+  priority: NotificationPriority | string;
+  title: string;
+  body: string;
+  entity_type?: string | null;
+  entity_id?: string | null;
+  action_url?: string | null;
+  metadata: Record<string, unknown>;
+  is_read: boolean;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface NotificationListResponse {
+  items: NotificationItem[];
+  next_cursor?: string | null;
+  unread_count: number;
+}
+
+export interface UnreadCountResponse {
+  unread_count: number;
+}
+
+export interface QuietHoursConfig {
+  enabled: boolean;
+  start: string;
+  end: string;
+  timezone: string;
+}
+
+export interface NotificationPreferences {
+  organization_id: string;
+  user_id: string;
+  in_app_enabled: boolean;
+  push_enabled: boolean;
+  sound_enabled: boolean;
+  muted_types: string[];
+  quiet_hours: QuietHoursConfig;
+  updated_at: string;
+}
+
+export interface NotificationPreferencesUpdate {
+  in_app_enabled?: boolean;
+  push_enabled?: boolean;
+  sound_enabled?: boolean;
+  muted_types?: string[];
+  quiet_hours?: QuietHoursConfig;
+}
+
+export interface StreamTicketResponse {
+  ticket: string;
+  expires_in_seconds: number;
 }

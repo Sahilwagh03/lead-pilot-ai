@@ -4,12 +4,14 @@ import time
 import uuid
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import async_session_factory
 from app.core.logging import logger
 from app.models.phase3 import ContactImport, ImportStatus
+from app.repositories.job_repository import JobRepository
 from app.services.automations import engine as automation_engine
 from app.services.broadcasts import service as broadcast_service
 from app.services.imports import service as import_service
@@ -62,11 +64,47 @@ async def handle_import_run(session: AsyncSession, payload: dict[str, Any]) -> N
         return
     try:
         await import_service.run_import(session, imp)
+        try:
+            from app.models.notification import NotificationPriority, NotificationType
+            from app.services.notifications import NotificationService
+
+            async with session.begin_nested():
+                await NotificationService.emit(
+                    session,
+                    organization_id=imp.organization_id,
+                    type=NotificationType.IMPORT_COMPLETED,
+                    priority=NotificationPriority.NORMAL,
+                    title="Lead Import Completed",
+                    body=f"Lead import finished ({imp.created_count} created, {imp.updated_count} updated).",
+                    entity_type="import",
+                    entity_id=str(imp.id),
+                    action_url="/dashboard/leads",
+                )
+            await session.commit()
+        except Exception as exc:
+            logger.warning("Import completion notification failed for %s: %s", imp.id, exc)
     except Exception:
         await session.rollback()
         imp = await session.get(ContactImport, uuid.UUID(payload["import_id"]))
         if imp and (payload.get("_attempt", 1) >= payload.get("_max_attempts", 3)):
             imp.status, imp.error = ImportStatus.FAILED, "The import stopped partway. Leads created so far are kept."
+            try:
+                from app.models.notification import NotificationPriority, NotificationType
+                from app.services.notifications import NotificationService
+
+                await NotificationService.emit(
+                    session,
+                    organization_id=imp.organization_id,
+                    type=NotificationType.IMPORT_COMPLETED,
+                    priority=NotificationPriority.HIGH,
+                    title="Lead Import Failed",
+                    body=imp.error,
+                    entity_type="import",
+                    entity_id=str(imp.id),
+                    action_url="/dashboard/leads",
+                )
+            except Exception as exc:
+                logger.warning("Import failure notification failed for %s: %s", imp.id, exc)
             await session.commit()
         raise
 
@@ -80,11 +118,25 @@ async def handle_automation_step(session: AsyncSession, payload: dict[str, Any])
     await session.commit()
 
 
+_SCHEDULER_ADVISORY_LOCK_KEY = 918273645
+
+
 async def scheduler_tick() -> None:
     """Runs every SCHEDULER_TICK_SECONDS in the worker; only finds due work and enqueues/arms it."""
     global _last_purge
     async with async_session_factory() as session:
         try:
+            bind = session.bind
+            if bind and bind.dialect.name == "postgresql":
+                got_lock = (
+                    await session.execute(
+                        text("SELECT pg_try_advisory_xact_lock(:key)"),
+                        {"key": _SCHEDULER_ADVISORY_LOCK_KEY},
+                    )
+                ).scalar_one()
+                if not got_lock:
+                    return
+
             if settings.BROADCASTS_ENABLED:
                 await broadcast_service.start_due_campaigns(session)
             if settings.AUTOMATIONS_ENABLED:
@@ -93,6 +145,9 @@ async def scheduler_tick() -> None:
             if time.monotonic() - _last_purge > 6 * 3600:
                 _last_purge = time.monotonic()
                 await import_service.purge_old_rows(session, settings.LEAD_IMPORT_ROW_RETENTION_DAYS)
+                pruned = await JobRepository(session).prune_completed_jobs(older_than_days=7, batch_size=2000)
+                if pruned:
+                    logger.info("Pruned %s completed background jobs older than 7 days.", pruned)
             await session.commit()
         except Exception as exc:
             await session.rollback()

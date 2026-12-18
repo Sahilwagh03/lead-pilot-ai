@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import ExternalServiceException
+from app.core.http import get_http_client
 from app.core.logging import logger
 from app.models.organization import InstagramChannel
 
@@ -90,51 +91,52 @@ class InstagramClient:
             urls.append(f"{self._api_base}/{self.instagram_account_id}/messages")
         urls.append(f"{self._api_base}/me/messages")
 
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            res: httpx.Response | None = None
-            for url in urls:
-                try:
-                    res = await client.post(url, headers=headers, json=payload)
-                except httpx.HTTPError as exc:
-                    raise ExternalServiceException(
-                        f"Instagram messaging request failed: {exc}"
-                    ) from exc
-                if res.status_code in (200, 201):
-                    break
-                logger.info(
-                    "Instagram send via %s returned %s; trying next endpoint", url, res.status_code
-                )
+        client = get_http_client()
+        res: httpx.Response | None = None
+        for url in urls:
+            try:
+                res = await client.post(url, headers=headers, json=payload, timeout=15.0)
+            except httpx.HTTPError as exc:
+                raise ExternalServiceException(
+                    f"Instagram messaging request failed: {exc}"
+                ) from exc
+            if res.status_code in (200, 201):
+                break
+            logger.info(
+                "Instagram send via %s returned %s; trying next endpoint", url, res.status_code
+            )
 
-            if res is None or res.status_code not in (200, 201):
-                if res is None:
-                    raise ExternalServiceException("Instagram messaging request was not sent.")
-                logger.error("Instagram send_text_message error (%s): %s", res.status_code, res.text[:300])
-                try:
-                    err = (res.json().get("error") or {}).get("message", res.text[:200])
-                except Exception:
-                    err = res.text[:200]
-                raise ExternalServiceException(f"Instagram API error: {err}")
+        if res is None or res.status_code not in (200, 201):
+            if res is None:
+                raise ExternalServiceException("Instagram messaging request was not sent.")
+            logger.error("Instagram send_text_message error (%s): %s", res.status_code, res.text[:300])
+            try:
+                err = (res.json().get("error") or {}).get("message", res.text[:200])
+            except Exception:
+                err = res.text[:200]
+            raise ExternalServiceException(f"Instagram API error: {err}")
 
-            return res.json()
+        return res.json()
 
     async def get_user_profile(self, igsid: str) -> dict[str, Any]:
         """Best-effort fetch of sender name and username from Instagram IGSID."""
         if not self.access_token:
             return {}
         url = f"{self._api_base}/{igsid.strip()}"
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            try:
-                res = await client.get(
-                    url,
-                    params={
-                        "fields": "name,username,profile_pic",
-                        "access_token": self.access_token,
-                    },
-                )
-                if res.status_code == 200:
-                    return res.json()
-            except httpx.HTTPError:
-                pass
+        client = get_http_client()
+        try:
+            res = await client.get(
+                url,
+                params={
+                    "fields": "name,username,profile_pic",
+                    "access_token": self.access_token,
+                },
+                timeout=10.0,
+            )
+            if res.status_code == 200:
+                return res.json()
+        except httpx.HTTPError:
+            pass
         return {}
 
     async def list_conversations(
@@ -147,21 +149,22 @@ class InstagramClient:
             return []
         account_ref = self.instagram_account_id or "me"
         url = f"{self._api_base}/{account_ref}/conversations"
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            try:
-                res = await client.get(
-                    url,
-                    params={
-                        "platform": "instagram",
-                        "folder": folder,
-                        "fields": "id,updated_time,participants,messages.limit(5){id,message,from,created_time}",
-                        "limit": str(limit),
-                        "access_token": self.access_token,
-                    },
-                )
-                if res.status_code == 200:
-                    return res.json().get("data") or []
-                logger.warning("Instagram list_conversations (%s) returned %s: %s", folder, res.status_code, res.text[:200])
-            except httpx.HTTPError as exc:
-                logger.warning("Instagram list_conversations failed: %s", exc)
+        client = get_http_client()
+        try:
+            res = await client.get(
+                url,
+                params={
+                    "platform": "instagram",
+                    "folder": folder,
+                    "fields": "id,updated_time,participants,messages.limit(5){id,message,from,created_time}",
+                    "limit": str(limit),
+                    "access_token": self.access_token,
+                },
+                timeout=15.0,
+            )
+            if res.status_code == 200:
+                return res.json().get("data") or []
+            logger.warning("Instagram list_conversations (%s) returned %s: %s", folder, res.status_code, res.text[:200])
+        except httpx.HTTPError as exc:
+            logger.warning("Instagram list_conversations failed: %s", exc)
         return []

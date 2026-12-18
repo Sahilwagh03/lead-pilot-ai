@@ -251,13 +251,25 @@ class AnalyticsService:
         total_cost = (await self.session.execute(_q(func.sum(AIRun.estimated_cost)))).scalar() or 0.0
         avg_latency = (await self.session.execute(_q(func.avg(AIRun.latency)))).scalar() or 0.0
 
+        active_model = settings.GEMINI_MODEL
+        active_provider = "gemini"
+        if self.organization_id:
+            from app.services.ai.factory import AIProviderFactory
+
+            provider = await AIProviderFactory.for_organization(
+                self.organization_id, self.session
+            )
+            active_model = provider.model_name
+            active_provider = provider.provider_name
+
         return AIUsageMetricsResponse(
             total_ai_runs=total_runs,
             total_input_tokens=int(input_tokens),
             total_output_tokens=int(output_tokens),
             total_estimated_cost_usd=float(total_cost),
             average_latency_seconds=round(float(avg_latency), 3),
-            model=settings.GEMINI_MODEL,
+            model=active_model,
+            provider=active_provider,
         )
 
     async def get_whatsapp_usage(self) -> WhatsAppUsageResponse:

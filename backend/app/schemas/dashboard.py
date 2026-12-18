@@ -68,6 +68,7 @@ class AIUsageMetricsResponse(BaseModel):
     total_estimated_cost_usd: float = 0.0
     average_latency_seconds: float = 0.0
     model: str
+    provider: str = "gemini"
 
 
 class WhatsAppUsageResponse(BaseModel):

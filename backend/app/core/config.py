@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    SECRETS_ENCRYPTION_KEY: str = ""  # Optional 32-byte URL-safe base64 Fernet key; derives from JWT_SECRET_KEY if empty
 
     # Messaging Provider Selection ("meta" or "mock")
     MESSAGING_PROVIDER: str = "meta"
@@ -60,6 +61,9 @@ class Settings(BaseSettings):
     AI_MAX_HISTORY_MESSAGES: int = 20
     AI_MAX_OUTPUT_TOKENS: int = 500
     AI_TEMPERATURE: float = 0.2
+    GEMINI_MAX_CONCURRENT_CALLS: int = 10
+    GEMINI_REQUEST_TIMEOUT_SECONDS: float = 20.0
+    AI_DAILY_ORG_REPLY_CAP: int = 0  # 0 = unlimited; applies to orgs using platform key
 
     # AI Copilot
     COPILOT_ENABLED: bool = True
@@ -110,6 +114,13 @@ class Settings(BaseSettings):
     WORKER_MAX_CONCURRENT_JOBS: int = 5
     WORKER_JOB_LOCK_TIMEOUT_SECONDS: int = 120
     WORKER_MAX_RETRIES: int = 5
+
+    # Notifications & Web Push (VAPID)
+    VAPID_PUBLIC_KEY: str = ""
+    VAPID_PRIVATE_KEY: str = ""
+    VAPID_SUBJECT: str = "mailto:support@leadpilot.com"
+    NOTIFICATION_RETENTION_DAYS: int = 90
+    SSE_STREAM_TICKET_TTL_SECONDS: int = 60
 
     @property
     def is_production(self) -> bool:

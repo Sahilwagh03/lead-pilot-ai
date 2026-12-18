@@ -68,7 +68,7 @@ async def run_preview(
         latest_customer_message=message,
     )
 
-    client = GeminiAIClient()
+    client = await GeminiAIClient.for_organization(organization_id, session)
     analysis, _ = await client.generate_with_playbook(
         runtime_context=ctx,
         playbook_version=version,

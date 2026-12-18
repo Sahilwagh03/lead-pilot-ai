@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import {
   AlertCircle,
   Bot,
@@ -48,12 +48,47 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { ResponsiveTabsList, type ResponsiveTabItem } from "@/components/ui/responsive-tabs";
+import { useUrlTab } from "@/hooks/use-url-tab";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 
+const PLAYBOOK_TAB_VALUES = [
+  "identity",
+  "services",
+  "portfolio",
+  "persona",
+  "qualification",
+  "policies",
+  "knowledge",
+  "test",
+  "versions",
+] as const;
+
+const PLAYBOOK_TABS: ResponsiveTabItem[] = [
+  { value: "identity", label: "Identity" },
+  { value: "services", label: "Services" },
+  { value: "portfolio", label: "Work" },
+  { value: "persona", label: "AI Tone" },
+  { value: "qualification", label: "Qualification" },
+  { value: "policies", label: "Policies" },
+  { value: "knowledge", label: "Knowledge" },
+  { value: "test", label: "Test AI", icon: <Bot className="h-3.5 w-3.5" /> },
+  { value: "versions", label: "Versions", icon: <History className="h-3.5 w-3.5" /> },
+];
+
 export default function PlaybookEditorPage() {
+  return (
+    <Suspense>
+      <PlaybookEditorContent />
+    </Suspense>
+  );
+}
+
+function PlaybookEditorContent() {
+  const [activeTab, setActiveTab] = useUrlTab(PLAYBOOK_TAB_VALUES, "identity");
   const { data: playbook, isLoading } = usePlaybook();
   const { data: versions } = usePlaybookVersions();
   const saveDraft = useSavePlaybookDraft();
@@ -293,24 +328,14 @@ export default function PlaybookEditorPage() {
       )}
 
       {/* Full-Width Playbook Editor + Test AI Tab */}
-      <Tabs defaultValue="identity" className="space-y-4">
-        <TabsList className="flex flex-wrap h-auto gap-1 justify-start">
-          <TabsTrigger value="identity">Identity</TabsTrigger>
-          <TabsTrigger value="services">Services</TabsTrigger>
-          <TabsTrigger value="portfolio">Work</TabsTrigger>
-          <TabsTrigger value="persona">AI Tone</TabsTrigger>
-          <TabsTrigger value="qualification">Qualification</TabsTrigger>
-          <TabsTrigger value="policies">Policies</TabsTrigger>
-          <TabsTrigger value="knowledge">Knowledge</TabsTrigger>
-          <TabsTrigger value="test" className="gap-1.5">
-            <Bot className="h-3.5 w-3.5" />
-            Test AI
-          </TabsTrigger>
-          <TabsTrigger value="versions" className="gap-1.5">
-            <History className="h-3.5 w-3.5" />
-            Versions
-          </TabsTrigger>
-        </TabsList>
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+        <ResponsiveTabsList
+          items={PLAYBOOK_TABS}
+          value={activeTab}
+          onValueChange={setActiveTab}
+          listClassName="flex-wrap h-auto gap-1 justify-start"
+          ariaLabel="Playbook sections"
+        />
 
         {/* Section A: Company Profile */}
         <TabsContent value="identity">

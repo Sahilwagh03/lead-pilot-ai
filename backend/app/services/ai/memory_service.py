@@ -107,22 +107,22 @@ Return JSON:
                 new_summary = f"Customer discussed requirements across {len(all_msgs)} messages."
                 facts = ["Inquired about pricing and availability"]
             else:
-                from google import genai
-                from google.genai import types
+                from pydantic import BaseModel
 
-                client = genai.Client(api_key=settings.GEMINI_API_KEY)
-                resp = await client.aio.models.generate_content(
-                    model=settings.GEMINI_MODEL,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        temperature=0.1,
-                        max_output_tokens=300,
-                    ),
+                class _MemorySummaryOutput(BaseModel):
+                    summary: str = ""
+                    confirmed_facts: list[str] = []
+
+                provider = ai_client._resolve_provider()
+                parsed, _ = await provider.generate_structured(
+                    system_instruction="Summarize the sales conversation and extract confirmed customer facts as JSON.",
+                    user_prompt=prompt,
+                    response_schema=_MemorySummaryOutput,
+                    temperature=0.1,
+                    max_output_tokens=300,
                 )
-                data = json.loads(resp.text or "{}")
-                new_summary = data.get("summary", mem.summary)
-                facts = data.get("confirmed_facts", mem.important_facts)
+                new_summary = parsed.summary or mem.summary
+                facts = parsed.confirmed_facts or mem.important_facts
 
             mem.summary = new_summary
             # Merge facts deduplicated

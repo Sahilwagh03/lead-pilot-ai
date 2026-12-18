@@ -240,41 +240,45 @@ export default function LiveInboxPage() {
         <Card className="lg:col-span-8 flex flex-col h-[calc(100vh-11.5rem)] min-h-[440px] max-h-[680px] overflow-hidden">
           {selectedConv ? (
             <>
-              <CardHeader className="pb-3 border-b flex flex-row items-center justify-between gap-3 shrink-0">
-                <div>
-                  <CardTitle className="text-base">
+              <CardHeader className="pb-3 border-b flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 shrink-0">
+                <div className="min-w-0">
+                  <CardTitle className="text-base truncate">
                     {getLeadLabel(selectedConv.lead_id)}
                   </CardTitle>
                   <p className="text-xs text-muted-foreground">
                     Mode: {selectedConv.mode}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
                   <Button
                     size="sm"
                     variant="outline"
+                    className="flex-1 sm:flex-initial"
                     onClick={() => setOpenMeetDialog(true)}
                   >
-                    <Video className="mr-1.5 h-4 w-4" />
+                    <Video className="mr-1.5 h-4 w-4 shrink-0" />
                     Schedule Meet
                   </Button>
                   {selectedConv.mode === "AI_ACTIVE" ? (
                     <Button
                       size="sm"
                       variant="outline"
+                      className="flex-1 sm:flex-initial"
                       disabled={pauseAI.isPending}
                       onClick={() => void pauseAI.mutateAsync(selectedConv.id)}
                     >
-                      <PauseCircle className="mr-1.5 h-4 w-4" />
-                      Pause AI (Take Over)
+                      <PauseCircle className="mr-1.5 h-4 w-4 shrink-0" />
+                      <span className="sm:hidden">Pause AI</span>
+                      <span className="hidden sm:inline">Pause AI (Take Over)</span>
                     </Button>
                   ) : (
                     <Button
                       size="sm"
+                      className="flex-1 sm:flex-initial"
                       disabled={resumeAI.isPending}
                       onClick={() => void resumeAI.mutateAsync(selectedConv.id)}
                     >
-                      <PlayCircle className="mr-1.5 h-4 w-4" />
+                      <PlayCircle className="mr-1.5 h-4 w-4 shrink-0" />
                       Resume AI
                     </Button>
                   )}

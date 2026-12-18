@@ -18,6 +18,10 @@ from app.models.meeting import GoogleCalendarConnection, LeadMeeting, MeetingSta
 from app.models.qualification import LeadQualification
 
 
+class CalendarAuthExpiredError(BadRequestException):
+    """Raised when Google Calendar OAuth token refresh fails and requires user reconnect."""
+
+
 class SlotConflictError(BadRequestException):
     """Raised when a requested meeting slot overlaps an existing booking."""
 
@@ -134,6 +138,8 @@ class GoogleMeetService:
                 existing.refresh_token = refresh_token
             existing.token_expires_at = expires_at
             existing.is_active = True
+            existing.needs_reconnect = False
+            existing.last_error = None
             existing.connected_by = user_id
         else:
             session.add(
@@ -145,6 +151,8 @@ class GoogleMeetService:
                     refresh_token=refresh_token,
                     token_expires_at=expires_at,
                     is_active=True,
+                    needs_reconnect=False,
+                    last_error=None,
                     connected_by=user_id,
                 )
             )
@@ -173,9 +181,20 @@ class GoogleMeetService:
         conn: GoogleCalendarConnection,
         session: AsyncSession,
     ) -> str:
+        if conn.needs_reconnect:
+            raise CalendarAuthExpiredError(
+                conn.last_error or "Google Calendar authorization expired. Please reconnect in Settings."
+            )
+
         now = datetime.now(UTC)
-        if conn.token_expires_at and conn.token_expires_at > now + timedelta(seconds=60):
-            return conn.access_token
+        if conn.token_expires_at:
+            expires_at = (
+                conn.token_expires_at.replace(tzinfo=UTC)
+                if conn.token_expires_at.tzinfo is None
+                else conn.token_expires_at
+            )
+            if expires_at > now + timedelta(seconds=60):
+                return conn.access_token
 
         if not conn.refresh_token or not cls.is_oauth_configured():
             return conn.access_token
@@ -192,7 +211,11 @@ class GoogleMeetService:
             )
             if res.status_code != 200:
                 logger.error("Google token refresh failed for org %s: %s", conn.organization_id, res.text)
-                raise BadRequestException("Google Calendar authorization expired. Please reconnect in Settings.")
+                err_msg = "Google Calendar authorization expired. Please reconnect in Settings."
+                conn.needs_reconnect = True
+                conn.last_error = err_msg
+                await session.flush()
+                raise CalendarAuthExpiredError(err_msg)
 
             data = res.json()
             conn.access_token = data["access_token"]
