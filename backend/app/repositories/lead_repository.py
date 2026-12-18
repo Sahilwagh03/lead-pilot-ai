@@ -166,6 +166,77 @@ class LeadRepository(BaseRepository[Lead]):
 
             logger.warning("Automation status hook failed for lead %s: %s", lead.id, exc)
 
+        await self._emit_status_notification(lead, prev_status_val, new_status)
+
+    async def _emit_status_notification(
+        self,
+        lead: Lead,
+        prev_status_val: str,
+        new_status: LeadStatus,
+    ) -> None:
+        """Emit notification for key lead status transitions without failing the caller."""
+        if not lead.organization_id:
+            return
+        try:
+            from app.models.notification import NotificationPriority, NotificationType
+            from app.services.notifications import NotificationService
+
+            lead_label = lead.name or lead.whatsapp_phone or lead.instagram_username or "Lead"
+            recipients = [lead.assigned_agent_id] if lead.assigned_agent_id else None
+
+            if new_status == LeadStatus.HUMAN_HANDOFF:
+                notif_type = NotificationType.HUMAN_HANDOFF
+                priority = NotificationPriority.URGENT
+                title = "Human Handoff Requested"
+                body = f"{lead_label} requires human attention."
+                action_url = f"/dashboard/inbox?leadId={lead.id}"
+                dedup_key = f"handoff-{lead.id}"
+            elif new_status == LeadStatus.QUALIFIED:
+                notif_type = NotificationType.LEAD_QUALIFIED
+                priority = NotificationPriority.HIGH
+                title = "Lead Qualified"
+                body = f"{lead_label} is now qualified."
+                action_url = f"/dashboard/leads?leadId={lead.id}"
+                dedup_key = f"qualified-{lead.id}"
+            elif new_status in {
+                LeadStatus.CONVERTED,
+                LeadStatus.LOST,
+                LeadStatus.FOLLOW_UP_REQUIRED,
+            }:
+                notif_type = NotificationType.LEAD_STATUS_CHANGED
+                priority = NotificationPriority.NORMAL
+                title = f"Lead {new_status.value.replace('_', ' ').title()}"
+                body = f"{lead_label} moved from {prev_status_val} to {new_status.value}."
+                action_url = f"/dashboard/leads?leadId={lead.id}"
+                dedup_key = f"status-{lead.id}-{new_status.value}"
+            else:
+                return
+
+            async with self.session.begin_nested():
+                await NotificationService.emit(
+                    self.session,
+                    organization_id=lead.organization_id,
+                    type=notif_type,
+                    priority=priority,
+                    title=title,
+                    body=body,
+                    recipient_user_ids=recipients,
+                    entity_type="lead",
+                    entity_id=str(lead.id),
+                    action_url=action_url,
+                    dedup_key=dedup_key,
+                    dedup_window_seconds=60,
+                    metadata={
+                        "lead_id": str(lead.id),
+                        "previous_status": prev_status_val,
+                        "new_status": new_status.value,
+                    },
+                )
+        except Exception as exc:
+            from app.core.logging import logger
+
+            logger.warning("Status notification hook failed for lead %s: %s", lead.id, exc)
+
     async def list_leads_filtered(
         self,
         status: str | None = None,

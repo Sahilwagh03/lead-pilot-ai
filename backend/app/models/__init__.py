@@ -34,6 +34,13 @@ from app.models.lead import (
     LeadTemperature,
 )
 from app.models.meeting import GoogleCalendarConnection, LeadMeeting, MeetingStatus
+from app.models.notification import (  # noqa: F401
+    Notification,
+    NotificationPreference,
+    NotificationPriority,
+    NotificationType,
+    PushSubscription,
+)
 from app.models.message import (
     DeliveryStatus,
     Message,
@@ -50,6 +57,7 @@ from app.models.organization import (
     OrganizationUser,
     WhatsAppChannel,
 )
+from app.models.organization_secret import OrganizationSecret  # noqa: F401
 from app.models.outbound_message import OutboundMessage
 from app.models.messaging import LeadCustomField, MediaAsset, MessagingSettings
 from app.models.phase3 import (  # noqa: F401

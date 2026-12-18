@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, Enum, Integer, String, Text
+from sqlalchemy import JSON, DateTime, Enum, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -22,6 +22,9 @@ class JobStatus(str, enum.Enum):
 
 class BackgroundJob(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "background_jobs"
+    __table_args__ = (
+        Index("ix_background_jobs_status_next_run", "status", "next_run_time"),
+    )
 
     job_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)

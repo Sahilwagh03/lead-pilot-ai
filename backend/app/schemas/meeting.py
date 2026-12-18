@@ -11,6 +11,8 @@ from app.models.meeting import MeetingStatus
 class GoogleIntegrationStatusResponse(BaseModel):
     oauth_configured: bool
     connected: bool
+    needs_reconnect: bool = False
+    last_error: str | None = None
     google_email: str | None = None
     calendar_id: str = "primary"
     redirect_uri: str

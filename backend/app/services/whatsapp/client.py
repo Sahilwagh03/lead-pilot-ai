@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.exceptions import WhatsAppAPIError
+from app.core.http import get_http_client
 from app.core.logging import logger
 
 
@@ -117,16 +118,17 @@ class WhatsAppClient:
         if self.mock_mode:
             import uuid
             return f"mock-media-{uuid.uuid4().hex}"
-        async with httpx.AsyncClient(timeout=60.0) as http_client:
-            try:
-                response = await http_client.post(
-                    f"{self.base_url}/media",
-                    headers={"Authorization": f"Bearer {self.access_token}"},
-                    data={"messaging_product": "whatsapp", "type": mime_type},
-                    files={"file": (file_name, data, mime_type)},
-                )
-            except httpx.RequestError as exc:
-                raise WhatsAppAPIError(f"Network error uploading media to Meta: {exc}") from exc
+        http_client = get_http_client()
+        try:
+            response = await http_client.post(
+                f"{self.base_url}/media",
+                headers={"Authorization": f"Bearer {self.access_token}"},
+                data={"messaging_product": "whatsapp", "type": mime_type},
+                files={"file": (file_name, data, mime_type)},
+                timeout=60.0,
+            )
+        except httpx.RequestError as exc:
+            raise WhatsAppAPIError(f"Network error uploading media to Meta: {exc}") from exc
         body = response.json() if response.content else {}
         if response.status_code >= 400 or not body.get("id"):
             err = body.get("error", {})
@@ -157,21 +159,21 @@ class WhatsAppClient:
             "Content-Type": "application/json",
         }
 
-        async with httpx.AsyncClient(timeout=15.0) as http_client:
-            try:
-                response = await http_client.request(method, url, json=json_data, headers=headers)
-                data = response.json() if response.content else {}
+        http_client = get_http_client()
+        try:
+            response = await http_client.request(method, url, json=json_data, headers=headers, timeout=15.0)
+            data = response.json() if response.content else {}
 
-                if response.status_code >= 400:
-                    error_msg = data.get("error", {}).get("message", response.text)
-                    error_code = data.get("error", {}).get("code", response.status_code)
-                    logger.error("Meta WhatsApp API error (%s): %s", error_code, error_msg)
-                    raise WhatsAppAPIError(
-                        f"Meta API call failed ({error_code}): {error_msg}",
-                        details={"status_code": response.status_code, "meta_error": data.get("error")},
-                    )
+            if response.status_code >= 400:
+                error_msg = data.get("error", {}).get("message", response.text)
+                error_code = data.get("error", {}).get("code", response.status_code)
+                logger.error("Meta WhatsApp API error (%s): %s", error_code, error_msg)
+                raise WhatsAppAPIError(
+                    f"Meta API call failed ({error_code}): {error_msg}",
+                    details={"status_code": response.status_code, "meta_error": data.get("error")},
+                )
 
-                return data
-            except httpx.RequestError as exc:
-                logger.error("Network error communicating with Meta API: %s", exc)
-                raise WhatsAppAPIError(f"Network error communicating with Meta API: {exc}")
+            return data
+        except httpx.RequestError as exc:
+            logger.error("Network error communicating with Meta API: %s", exc)
+            raise WhatsAppAPIError(f"Network error communicating with Meta API: {exc}")

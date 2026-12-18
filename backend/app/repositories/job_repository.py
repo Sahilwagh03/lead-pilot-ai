@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.background_job import BackgroundJob, JobStatus
@@ -135,3 +135,27 @@ class JobRepository(BaseRepository[BackgroundJob]):
             job.next_run_time = utc_now() + timedelta(seconds=delay)
 
         await self.session.flush()
+
+    async def prune_completed_jobs(
+        self,
+        older_than_days: int = 7,
+        batch_size: int = 1000,
+    ) -> int:
+        """Delete old COMPLETED jobs in bounded batches to keep claim_job() fast."""
+        cutoff = utc_now() - timedelta(days=older_than_days)
+        ids_stmt = (
+            select(BackgroundJob.id)
+            .where(
+                BackgroundJob.status == JobStatus.COMPLETED,
+                BackgroundJob.updated_at < cutoff,
+            )
+            .limit(batch_size)
+        )
+        job_ids = list((await self.session.execute(ids_stmt)).scalars().all())
+        if not job_ids:
+            return 0
+        await self.session.execute(
+            delete(BackgroundJob).where(BackgroundJob.id.in_(job_ids))
+        )
+        await self.session.flush()
+        return len(job_ids)

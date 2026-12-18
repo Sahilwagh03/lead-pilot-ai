@@ -1,39 +1,75 @@
-"""Google Gemini AI Client with structured Pydantic schema validation."""
+"""Plug-and-play AI Client facade with structured Pydantic schema validation."""
 
-import asyncio
 import time
 from collections.abc import Sequence
 from typing import Any
 
 from app.core.config import settings
-from app.core.exceptions import AIError
 from app.core.logging import logger
 from app.models.ai_run import AIRunStatus
 from app.models.knowledge import KnowledgeEntry
 from app.schemas.ai import AIAnalysisResult
 from app.services.ai.prompt import AIPromptBuilder
+from app.services.ai.providers.base import BaseAIProvider
+from app.services.ai.providers.gemini import GeminiProvider
 
 
 class GeminiAIClient:
-    """Client for Google Gemini generative AI API."""
+    """Backwards-compatible AI client facade delegating to any BaseAIProvider."""
 
-    _genai_clients: dict[str, Any] = {}
+    _genai_clients = GeminiProvider._genai_clients
+    _semaphores = BaseAIProvider._semaphores
 
     def __init__(
         self,
         api_key: str = settings.GEMINI_API_KEY,
         model_name: str = settings.GEMINI_MODEL,
         mock_mode: bool = False,
+        provider: BaseAIProvider | None = None,
+        fallback_models: list[str] | None = None,
     ):
         self.api_key = api_key
         self.model_name = model_name
         self.mock_mode = mock_mode or (api_key == "mock_gemini_api_key")
+        self.provider = provider
+        self.fallback_models = (
+            fallback_models
+            if fallback_models is not None
+            else ([settings.GEMINI_FALLBACK_MODEL] if settings.GEMINI_FALLBACK_MODEL else [])
+        )
+
+    @classmethod
+    async def for_organization(
+        cls,
+        organization_id: Any,
+        session: Any,
+    ) -> "GeminiAIClient":
+        """Resolve an org's active AI provider (Gemini, Claude, OpenAI, or compatible) with fallback."""
+        from app.services.ai.factory import AIProviderFactory
+
+        provider = await AIProviderFactory.for_organization(organization_id, session)
+        is_mock = provider.api_key == "mock_gemini_api_key"
+        return cls(
+            api_key=provider.api_key,
+            model_name=provider.model_name,
+            mock_mode=is_mock,
+            provider=provider,
+            fallback_models=None if provider.provider_name == "gemini" else [],
+        )
 
     def _get_client(self) -> Any:
         if self.api_key not in self._genai_clients:
             from google import genai
+
             self._genai_clients[self.api_key] = genai.Client(api_key=self.api_key)
         return self._genai_clients[self.api_key]
+
+    def _resolve_provider(self) -> BaseAIProvider:
+        if self.provider is not None:
+            return self.provider
+        prov = GeminiProvider(api_key=self.api_key, model_name=self.model_name)
+        prov._get_client = self._get_client  # type: ignore[method-assign]
+        return prov
 
     async def generate_reply_and_analysis(
         self,
@@ -83,9 +119,9 @@ class GeminiAIClient:
         allowed_tags: list[str],
         start_time: float,
     ) -> tuple[AIAnalysisResult, dict[str, Any]]:
-        """Common execution, JSON schema validation, timeout, and fallback handling for Gemini API."""
+        """Common execution, JSON schema validation, timeout, and fallback handling."""
         if self.mock_mode:
-            logger.info("[MOCK] Gemini AI generating response for: %s", latest_message[:50])
+            logger.info("[MOCK] AI generating response for: %s", latest_message[:50])
             mock_result, metrics = self._generate_mock_response(
                 latest_message=latest_message,
                 allowed_tags=allowed_tags,
@@ -93,107 +129,18 @@ class GeminiAIClient:
             )
             return mock_result, metrics
 
-        try:
-            from google.genai import types
-
-            client = self._get_client()
-            # Primary twice (overload spikes are often momentary), then the configured
-            # backup model. A retired model (404) skips straight to the next model.
-            candidate_models = [self.model_name, self.model_name]
-            fallback_model = settings.GEMINI_FALLBACK_MODEL
-            if fallback_model and fallback_model != self.model_name:
-                candidate_models.append(fallback_model)
-
-            response = None
-            used_model = self.model_name
-            last_exc: Exception | None = None
-            unavailable_models: set[str] = set()
-
-            for idx, model_to_try in enumerate(candidate_models):
-                if model_to_try in unavailable_models:
-                    continue
-                try:
-                    used_model = model_to_try
-                    response = await asyncio.wait_for(
-                        client.aio.models.generate_content(
-                            model=model_to_try,
-                            contents=user_prompt,
-                            config=types.GenerateContentConfig(
-                                system_instruction=system_instruction,
-                                response_mime_type="application/json",
-                                response_schema=AIAnalysisResult,
-                                temperature=settings.AI_TEMPERATURE,
-                                max_output_tokens=settings.AI_MAX_OUTPUT_TOKENS,
-                            ),
-                        ),
-                        timeout=20.0,
-                    )
-                    break
-                except Exception as attempt_exc:
-                    last_exc = attempt_exc
-                    err_str = str(attempt_exc)
-                    if "404" in err_str or "NOT_FOUND" in err_str:
-                        # Retired/unknown model: retrying the same name is pointless.
-                        unavailable_models.add(model_to_try)
-                    if self._is_transient_error(attempt_exc) and idx < len(candidate_models) - 1:
-                        logger.warning(
-                            "Gemini call failed on %s (%s); retrying/falling back...",
-                            model_to_try,
-                            err_str[:120],
-                        )
-                        await asyncio.sleep(0.6)
-                        continue
-                    raise
-
-            if response is None and last_exc is not None:
-                raise last_exc
-
-            latency = time.time() - start_time
-            raw_text = response.text or "{}"
-            result = AIAnalysisResult.model_validate_json(raw_text)
-
-            input_tokens = getattr(response.usage_metadata, "prompt_token_count", 0) or 0
-            output_tokens = getattr(response.usage_metadata, "candidates_token_count", 0) or 0
-
-            metrics = {
-                "model": used_model,
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "latency": latency,
-                "status": AIRunStatus.SUCCESS,
-            }
-            return result, metrics
-
-        except Exception as exc:
-            latency = time.time() - start_time
-            logger.error("Gemini AI generation failed: %s", exc)
-            # Never answer with a canned reply here: a generic message sent mid-conversation
-            # (e.g. right after "5 pm") derails the customer. Raise instead, so the worker
-            # retries the job with backoff once Gemini recovers.
-            metrics = {
-                "model": self.model_name,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "latency": latency,
-                "status": AIRunStatus.FAILED,
-                "error": str(exc),
-                "transient": self._is_transient_error(exc),
-            }
-            raise AIError(f"Gemini API error: {exc}", details=metrics) from exc
+        provider = self._resolve_provider()
+        return await provider.generate_structured(
+            system_instruction=system_instruction,
+            user_prompt=user_prompt,
+            response_schema=AIAnalysisResult,
+            model_name=self.model_name,
+            fallback_models=self.fallback_models,
+        )
 
     @staticmethod
     def _is_transient_error(exc: Exception) -> bool:
-        """Overload, rate limit, retired model or timeout: worth retrying later or elsewhere."""
-        err_str = str(exc)
-        return (
-            "503" in err_str
-            or "429" in err_str
-            or "UNAVAILABLE" in err_str
-            or "RESOURCE_EXHAUSTED" in err_str
-            or "404" in err_str
-            or isinstance(exc, (TimeoutError, asyncio.TimeoutError))
-            or "timeout" in err_str.lower()
-        )
+        return BaseAIProvider.is_transient_error(exc)
 
     def _generate_mock_response(
         self,

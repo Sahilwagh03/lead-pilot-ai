@@ -3,7 +3,7 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -37,6 +37,16 @@ from app.services.qualification.qualification_service import QualificationOrches
 from app.services.whatsapp.client import WhatsAppClient
 from app.services.whatsapp.policy import MessagingPolicyService
 from app.services.whatsapp.webhook_parser import WhatsAppWebhookParser
+
+
+async def _acquire_sender_lock(session: AsyncSession, org_id: uuid.UUID, sender_key: str) -> None:
+    """Serialize concurrent jobs for the same (org, sender) on PostgreSQL."""
+    bind = session.bind
+    if bind and bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+            {"lock_key": f"{org_id}:{sender_key}"},
+        )
 
 
 def _is_final_attempt(payload: dict[str, Any]) -> bool:
@@ -77,6 +87,64 @@ async def _conversation_has_outbound(session: AsyncSession, conversation_id: uui
     return row.first() is not None
 
 
+async def _emit_inbound_lead_notifications(
+    session: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    lead: Lead,
+    conv: Any,
+    is_new_lead: bool,
+    preview_text: str | None,
+    channel_label: str,
+) -> None:
+    """Emit LEAD_CREATED and/or INBOUND_MESSAGE (during handoff) safely."""
+    try:
+        from app.models.notification import NotificationPriority, NotificationType
+        from app.services.notifications import NotificationService
+
+        lead_label = lead.name or lead.whatsapp_phone or lead.instagram_username or "New Lead"
+        recipients = [lead.assigned_agent_id] if lead.assigned_agent_id else None
+
+        if is_new_lead:
+            async with session.begin_nested():
+                await NotificationService.emit(
+                    session,
+                    organization_id=org_id,
+                    type=NotificationType.LEAD_CREATED,
+                    priority=NotificationPriority.NORMAL,
+                    title=f"New {channel_label} Lead",
+                    body=f"{lead_label} started a conversation on {channel_label}.",
+                    recipient_user_ids=recipients,
+                    entity_type="lead",
+                    entity_id=str(lead.id),
+                    action_url=f"/dashboard/inbox?leadId={lead.id}",
+                    dedup_key=f"lead-created-{lead.id}",
+                    dedup_window_seconds=300,
+                    metadata={"channel": channel_label, "lead_id": str(lead.id)},
+                )
+
+        if lead.current_status == LeadStatus.HUMAN_HANDOFF or conv.mode == ConversationMode.HUMAN_ACTIVE:
+            snippet = (preview_text or "Sent a message").strip()[:120]
+            async with session.begin_nested():
+                await NotificationService.emit(
+                    session,
+                    organization_id=org_id,
+                    type=NotificationType.INBOUND_MESSAGE,
+                    priority=NotificationPriority.HIGH,
+                    title=f"New Message from {lead_label}",
+                    body=snippet,
+                    recipient_user_ids=recipients,
+                    entity_type="conversation",
+                    entity_id=str(conv.id),
+                    action_url=f"/dashboard/inbox?leadId={lead.id}",
+                    dedup_key=f"inbound-{lead.id}",
+                    dedup_window_seconds=30,
+                    metadata={"channel": channel_label, "lead_id": str(lead.id)},
+                )
+    except Exception as exc:
+        logger.warning("Inbound notification hook failed for lead %s: %s", lead.id, exc)
+
+
 async def handle_whatsapp_message_job(
     session: AsyncSession,
     payload: dict[str, Any],
@@ -103,8 +171,6 @@ async def handle_whatsapp_message_job(
     context_service = ConversationContextService(session)
     qual_orchestrator = QualificationOrchestrator(session)
 
-    ai = ai_client or GeminiAIClient()
-
     # Resolve organization from Meta phone_number_id in webhook metadata
     org_repo = OrganizationRepository(session)
     phone_number_id: str | None = None
@@ -127,6 +193,7 @@ async def handle_whatsapp_message_job(
         if channel
         else uuid.UUID("00000000-0000-0000-0000-000000000001")
     )
+    ai = ai_client or await GeminiAIClient.for_organization(resolved_org_id, session)
 
     if whatsapp_client is not None:
         wa = whatsapp_client
@@ -136,7 +203,8 @@ async def handle_whatsapp_message_job(
         wa = await WhatsAppClient.for_organization(resolved_org_id, session)
 
     for msg in messages:
-        # 1. Lead lookup or creation
+        # 1. Serialize same-sender bursts on PostgreSQL, then lookup/create Lead
+        await _acquire_sender_lock(session, resolved_org_id, f"wa:{msg.from_phone}")
         source = LeadSource.META_AD if msg.referral else LeadSource.ORGANIC_WHATSAPP
         lead, is_new_lead = await lead_repo.create_or_get_lead(
             phone=msg.from_phone,
@@ -199,6 +267,15 @@ async def handle_whatsapp_message_job(
             )
             if not msg.is_echo:
                 await _on_customer_message(session, lead)
+                await _emit_inbound_lead_notifications(
+                    session,
+                    org_id=resolved_org_id,
+                    lead=lead,
+                    conv=conv,
+                    is_new_lead=is_new_lead,
+                    preview_text=msg.content,
+                    channel_label="WhatsApp",
+                )
 
             # Commit now so the lead and message show up in the dashboard immediately,
             # before the (possibly slow or retried) AI reply below.
@@ -320,7 +397,21 @@ async def handle_whatsapp_message_job(
                     )
                     continue
 
-        # 8. AI Conversation Engine Execution
+        # 8. Per-org daily AI cap check (only applies when using platform Gemini key)
+        if settings.AI_DAILY_ORG_REPLY_CAP > 0 and ai.api_key == settings.GEMINI_API_KEY:
+            day_start = utc_now().replace(hour=0, minute=0, second=0, microsecond=0)
+            used_today = await ai_run_repo.count_org_runs_since(resolved_org_id, day_start)
+            if used_today >= settings.AI_DAILY_ORG_REPLY_CAP:
+                logger.warning(
+                    "Org %s reached daily AI reply cap (%s/%s). Saving message for human.",
+                    resolved_org_id,
+                    used_today,
+                    settings.AI_DAILY_ORG_REPLY_CAP,
+                )
+                await session.commit()
+                continue
+
+        # 9. AI Conversation Engine Execution
         active_tags = await tag_repo.list_active_tags()
         allowed_tag_names = [t.name for t in active_tags]
 
@@ -405,10 +496,18 @@ async def handle_whatsapp_message_job(
             try:
                 from datetime import datetime
                 from zoneinfo import ZoneInfo
-                from app.services.integrations.google_meet import GoogleMeetService, SlotConflictError
+                from app.services.integrations.google_meet import (
+                    CalendarAuthExpiredError,
+                    GoogleMeetService,
+                    SlotConflictError,
+                )
 
                 conn = await GoogleMeetService.get_connection(resolved_org_id, session)
                 if conn:
+                    if conn.needs_reconnect:
+                        raise CalendarAuthExpiredError(
+                            conn.last_error or "Google Calendar authorization expired."
+                        )
                     parsed_dt = datetime.fromisoformat(analysis.meeting_datetime_iso)
                     try:
                         meeting = await GoogleMeetService.schedule_meet_for_lead(
@@ -448,6 +547,17 @@ async def handle_whatsapp_message_job(
                                 f"Our {req_str} slot is already booked. "
                                 f"Could you share another preferred day and time?"
                             )
+            except CalendarAuthExpiredError as auth_exc:
+                logger.warning(
+                    "Google Calendar needs reconnect for org %s; switching lead %s to HUMAN_HANDOFF (%s)",
+                    resolved_org_id,
+                    lead.id,
+                    auth_exc,
+                )
+                analysis.reply = (
+                    "I've noted your preferred time team will share the meeting invite with you shortly."
+                )
+                analysis.human_handoff_requested = True
             except Exception as meet_exc:
                 logger.warning("AI auto-schedule Google Meet skipped for lead %s: %s", lead.id, meet_exc)
 
@@ -611,9 +721,10 @@ async def handle_instagram_message_job(
     context_service = ConversationContextService(session)
     know_repo = KnowledgeRepository(session)
     qual_orchestrator = QualificationOrchestrator(session)
-    ai = ai_client or GeminiAIClient()
+    ai = ai_client or await GeminiAIClient.for_organization(resolved_org_id, session)
 
-    # 2. Fetch sender profile best-effort and upsert Lead + Conversation(channel="INSTAGRAM")
+    # 2. Serialize same-sender bursts on PostgreSQL, fetch profile, and upsert Lead
+    await _acquire_sender_lock(session, resolved_org_id, f"ig:{sender_id}")
     existing_lead = await lead_repo.get_by_instagram_user_id(sender_id, resolved_org_id)
     ig_username = existing_lead.instagram_username if existing_lead else None
     ig_name = existing_lead.name if existing_lead else None
@@ -666,6 +777,15 @@ async def handle_instagram_message_job(
             organization_id=resolved_org_id,
         )
         await _on_customer_message(session, lead)
+        await _emit_inbound_lead_notifications(
+            session,
+            org_id=resolved_org_id,
+            lead=lead,
+            conv=conv,
+            is_new_lead=is_new_lead,
+            preview_text=content_text,
+            channel_label="Instagram",
+        )
 
     # "Message Request" = the business has never replied in this thread. Checked from
     # stored messages, so it stays correct when a retried job resumes here.

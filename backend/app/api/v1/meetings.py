@@ -46,6 +46,8 @@ async def get_google_status(
     return GoogleIntegrationStatusResponse(
         oauth_configured=GoogleMeetService.is_oauth_configured(),
         connected=bool(conn),
+        needs_reconnect=bool(conn and conn.needs_reconnect),
+        last_error=conn.last_error if conn else None,
         google_email=conn.google_email if conn else None,
         calendar_id=conn.calendar_id if conn else "primary",
         redirect_uri=settings.GOOGLE_REDIRECT_URI,
@@ -207,6 +209,27 @@ async def schedule_meeting(
         except Exception as exc:
             logger.warning("Meeting %s created, but WhatsApp notification failed: %s", meeting.id, exc)
 
+    try:
+        from app.models.notification import NotificationPriority, NotificationType
+        from app.services.notifications import NotificationService
+
+        async with session.begin_nested():
+            await NotificationService.emit(
+                session,
+                organization_id=target_org_id,
+                type=NotificationType.MEETING_SCHEDULED,
+                priority=NotificationPriority.HIGH,
+                title="Meeting Scheduled",
+                body=f"Meeting scheduled with {lead.name or lead.whatsapp_phone}.",
+                recipient_user_ids=[lead.assigned_agent_id] if lead.assigned_agent_id else None,
+                entity_type="meeting",
+                entity_id=str(meeting.id),
+                action_url="/dashboard/meetings",
+                metadata={"meeting_id": str(meeting.id), "lead_id": str(lead.id)},
+            )
+    except Exception as exc:
+        logger.warning("In-app notification failed for meeting %s: %s", meeting.id, exc)
+
     await session.commit()
     await session.refresh(meeting)
     return LeadMeetingResponse.model_validate(meeting)
@@ -232,6 +255,25 @@ async def cancel_meeting(
         raise NotFoundException("Meeting not found")
 
     await GoogleMeetService.cancel_meeting(meeting, session)
+    try:
+        from app.models.notification import NotificationPriority, NotificationType
+        from app.services.notifications import NotificationService
+
+        async with session.begin_nested():
+            await NotificationService.emit(
+                session,
+                organization_id=target_org_id,
+                type=NotificationType.MEETING_CANCELLED,
+                priority=NotificationPriority.NORMAL,
+                title="Meeting Cancelled",
+                body=f"Meeting '{meeting.title or meeting.id}' was cancelled.",
+                entity_type="meeting",
+                entity_id=str(meeting.id),
+                action_url="/dashboard/meetings",
+                metadata={"meeting_id": str(meeting.id)},
+            )
+    except Exception as exc:
+        logger.warning("In-app notification failed for cancelled meeting %s: %s", meeting.id, exc)
     await session.commit()
     await session.refresh(meeting)
     return LeadMeetingResponse.model_validate(meeting)

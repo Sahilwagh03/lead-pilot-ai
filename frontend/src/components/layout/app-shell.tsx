@@ -37,6 +37,9 @@ import {
   useOrganizationMembers,
 } from "@/hooks/use-organizations";
 import { ChangePasswordDialog } from "@/components/auth/change-password-dialog";
+import { GoogleReconnectBanner } from "@/components/integrations/google-reconnect-banner";
+import { NotificationBell } from "@/components/layout/notification-bell";
+import { useNotificationStream } from "@/hooks/use-notifications";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { getAvatarColor } from "@/utils/formatters";
 import {
@@ -125,6 +128,7 @@ const NAV_GROUPS = [
 const NAV_ITEMS = NAV_GROUPS.flatMap((g) => g.items);
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  useNotificationStream();
   const {
     user,
     organizations,
@@ -450,16 +454,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </BreadcrumbList>
             </Breadcrumb>
           </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={toggleTheme}
-            title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-          >
-            {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
-          </Button>
+          <div className="flex items-center gap-1">
+            <NotificationBell />
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={toggleTheme}
+              title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {isDark ? <Sun className="size-4" /> : <Moon className="size-4" />}
+            </Button>
+          </div>
         </header>
         <div className="flex flex-1 flex-col gap-4 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+          <GoogleReconnectBanner />
           {children}
         </div>
       </SidebarInset>

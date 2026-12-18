@@ -21,6 +21,11 @@ export const metadata: Metadata = {
   title: "LeadFlow AI — WhatsApp AI Lead CRM",
   description:
     "Multi-tenant WhatsApp AI Lead Management, Playbook Configuration & Live Inbox",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "LeadFlow AI",
+  },
 };
 
 export default function RootLayout({

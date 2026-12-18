@@ -328,10 +328,16 @@ export default function DashboardOverviewPage() {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <MessageSquare className="h-4 w-4" />
-              Gemini AI Usage
+              {aiUsage?.provider === "anthropic"
+                ? "Claude AI Usage"
+                : aiUsage?.provider === "openai"
+                  ? "OpenAI Usage"
+                  : aiUsage?.provider === "openai_compatible"
+                    ? "Custom AI Usage"
+                    : "Gemini AI Usage"}
             </CardTitle>
             <CardDescription>
-              Model: {aiUsage?.model ?? "gemini"}
+              Model: {aiUsage?.model ?? "—"}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-2 text-xs">

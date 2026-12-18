@@ -29,16 +29,6 @@ export const PRESETS: Record<string, { title: string; blurb: string; seq: Sequen
       ],
     },
   },
-  birthday: {
-    title: "Birthday wishes",
-    blurb: "Send a wish (and an offer) on the customer's birthday. Great for restaurants and salons.",
-    seq: {
-      name: "Birthday wish", description: null, trigger_type: "CUSTOM_DATE",
-      trigger_config: { field_key: "birthday", offset_days: 0, send_time: "10:00", yearly: true },
-      entry_filter: {}, exit_rules: { on_reply: true, on_statuses: ["SPAM"] }, ignore_quiet_hours: false,
-      steps: [{ delay_minutes: 0, message_kind: "TEMPLATE", variable_mapping: {}, skip_if_window_closed: true }],
-    },
-  },
   "after-convert": {
     title: "Thank you after a sale",
     blurb: "When a lead is marked converted, say thanks and ask for a review 3 days later.",
